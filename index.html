@@ -2162,6 +2162,355 @@
   if (loadNotice) setTimeout(() => alert(loadNotice), 300);
 </script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js" crossorigin="anonymous"></script>
-<script src="sync.js"></script>
+<script>
+// ===== 多旅行管理：appData 永远是当前旅行，全部旅行存在 TRIPS_KEY =====
+const Trips = (() => {
+  const KEY = 'tripledger_trips';
+  let lib = null;
+  try { lib = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
+  if (!lib || !lib.trips) lib = { current: 'main', trips: {} };
+  Object.keys(lib.trips).forEach(id => { lib.trips[id] = normalizeData(lib.trips[id]); });
+  lib.trips[lib.current] = appData;
+
+  const bar = document.createElement('div');
+  bar.style.cssText = 'display:flex;gap:8px;align-items:center;padding:8px 12px;';
+  bar.innerHTML = `<select class="form-control" aria-label="选择旅行" style="flex:1;min-width:0;"></select>
+    <button type="button" class="btn btn-primary btn-sm">+ 新旅行</button>
+    <button type="button" class="btn btn-danger btn-sm">删除旅行</button>`;
+  document.body.prepend(bar);
+  const [select, addBtn, delBtn] = bar.children;
+
+  function refresh() {
+    select.innerHTML = Object.entries(lib.trips)
+      .sort((a, b) => a[1].settings.startDate.localeCompare(b[1].settings.startDate))
+      .map(([id, t]) => `<option value="${escapeHTML(id)}">${escapeHTML(t.settings.tripName + '（' + t.settings.startDate + '）')}</option>`).join('');
+    select.value = lib.current;
+    delBtn.disabled = Object.keys(lib.trips).length < 2;
+  }
+
+  function save() {
+    lib.trips[lib.current] = appData;
+    try { localStorage.setItem(KEY, JSON.stringify(lib)); }
+    catch (e) { alert('保存旅行列表失败，浏览器存储空间可能已满，请先导出备份。'); }
+  }
+  const saveCurrent = persistData;
+  persistData = function () { saveCurrent(); save(); };
+  const render = renderAll;
+  renderAll = function () { render(); refresh(); };
+
+  function open(id) {
+    lib.current = id;
+    appData = lib.trips[id];
+    selectedDay = 1;
+    persistData();
+    renderAll();
+  }
+
+  select.onchange = () => { lib.trips[lib.current] = appData; open(select.value); };
+  // 用页面内弹窗：部分预览窗口和内置浏览器会拦掉 prompt() / confirm()
+  const modal = document.createElement('div');
+  modal.className = 'modal-backdrop';
+  modal.innerHTML = `<div class="modal"><div class="card-title"></div><form style="margin-top:10px;">
+    <div class="form-group"><input type="text" class="form-control" maxlength="60" placeholder="例如：东京 5 日游" aria-label="旅行名称"></div>
+    <p style="font-size:.85rem;margin-bottom:12px;"></p>
+    <div style="display:flex;justify-content:flex-end;gap:8px;"><button type="button" class="btn btn-outline">取消</button><button type="submit" class="btn btn-primary">确定</button></div>
+  </form></div>`;
+  document.body.append(modal);
+  const [title, mForm] = modal.firstElementChild.children;
+  const nameInput = mForm.querySelector('input'), note = mForm.querySelector('p');
+  let onOk;
+  function ask(heading, message, fn) {
+    title.textContent = heading;
+    note.textContent = message;
+    nameInput.value = '';
+    nameInput.parentElement.hidden = !!message;
+    nameInput.required = !message;
+    onOk = fn;
+    modal.classList.add('open');
+    if (!message) nameInput.focus();
+  }
+  mForm.querySelector('[type=button]').onclick = () => modal.classList.remove('open');
+  mForm.onsubmit = ev => {
+    ev.preventDefault();
+    if (!note.textContent && !nameInput.value.trim()) return;
+    modal.classList.remove('open');
+    onOk(nameInput.value.trim());
+  };
+
+  addBtn.onclick = () => ask('新旅行名称', '', name => {
+    const id = uid('t_');
+    lib.trips[lib.current] = appData;
+    lib.trips[id] = normalizeData({
+      settings: { ...appData.settings, tripName: name, startDate: new Date().toISOString().slice(0, 10), totalDays: 5 },
+      budgets: { ...appData.budgets }
+    });
+    open(id);
+    document.querySelector('[data-tab="settings"]').click();   // 接着设置出发日期和天数
+  });
+  delBtn.onclick = () => ask('删除旅行', `确定删除「${appData.settings.tripName}」的全部行程、账单和清单吗？登录同步时云端也会删除。`, () => {
+    delete lib.trips[lib.current];
+    lib.current = Object.keys(lib.trips)[0];
+    appData = lib.trips[lib.current];
+    open(lib.current);
+  });
+
+  save();
+  refresh();
+  return {
+    all() { lib.trips[lib.current] = appData; return lib.trips; },
+    replace(trips) {
+      if (!Object.keys(trips).length) return;
+      lib.trips = trips;
+      if (!trips[lib.current]) { lib.current = Object.keys(trips)[0]; selectedDay = 1; }
+      appData = trips[lib.current];
+    }
+  };
+})();
+</script>
+<script>
+// ===== 默认值（可留空，直接在「设置 → 云同步」里填）。绝对不要填 secret / service_role key =====
+const SUPABASE_URL = '';
+const SUPABASE_KEY = '';   // publishable 或 anon key
+
+(() => {
+  const CFG_KEY = 'tripledger_cloud';   // 只存在本机
+  let cfg = {};
+  try { cfg = JSON.parse(localStorage.getItem(CFG_KEY)) || {}; } catch (e) {}
+  const url = cfg.url || SUPABASE_URL, key = cfg.key || SUPABASE_KEY;
+  const enabled = cfg.on ?? !!(url && key);
+  const LISTS = ['schedules', 'expenses', 'checklist'];
+  const BASE_KEY = 'tripledger_sync_base:' + url;   // 上次同步时的内容
+  const BACKUP_KEY = 'tripledger_presync_backup';
+  // 云同步面板放在「设置」页
+  const card = document.createElement('div');
+  card.className = 'card';
+  const input = (id, label, type, extra = '') => `<div class="form-group"><label class="form-label" for="${id}">${label}</label><input type="${type}" id="${id}" class="form-control" ${extra}></div>`;
+  card.innerHTML = `<div class="card-title">☁️ 云同步（Supabase）</div>
+    <p style="margin:6px 0 10px;font-size:.8rem;color:var(--text-muted);">连接信息只保存在本设备。两台设备要填同一个项目。</p>
+    <div class="grid-2">
+      <div class="form-group"><label class="form-label" for="cloudOn">云同步</label>
+        <select id="cloudOn" class="form-control"><option value="0">关闭（本地模式）</option><option value="1">开启</option></select></div>
+      <div class="form-group"><span class="form-label">状态</span><p id="syncStatus" role="status" style="font-size:.82rem;font-weight:600;"></p></div>
+    </div>
+    ${input('cloudUrl', 'Project URL', 'url', 'placeholder="https://xxxx.supabase.co"')}
+    ${input('cloudKey', 'Publishable (anon) key', 'password', 'autocomplete="off"')}
+    <div class="grid-2">
+      ${input('cloudEmail', '登录邮箱（自动登录）', 'email', 'autocomplete="username"')}
+      ${input('cloudPassword', '登录密码', 'password', 'autocomplete="current-password"')}
+    </div>
+    <p style="margin-bottom:10px;font-size:.76rem;color:var(--text-muted);">只能填 publishable / anon key。邮箱和密码会<strong>以明文保存在本浏览器</strong>，请勿在共用设备上使用。</p>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;">
+      <button type="button" class="btn btn-primary" data-act="save">保存并刷新</button>
+      <button type="button" class="btn btn-outline" data-act="test">测试连接</button>
+      <button type="button" class="btn btn-outline" data-act="show">显示 key 和密码</button>
+      <button type="button" class="btn btn-danger" data-act="reset">恢复默认</button>
+    </div>`;
+  document.getElementById('tab-settings').prepend(card);
+  const $ = id => card.querySelector('#' + id);
+  const status = t => { $('syncStatus').textContent = t; };
+  $('cloudOn').value = enabled ? '1' : '0';
+  $('cloudUrl').value = url;
+  $('cloudKey').value = key;
+  $('cloudEmail').value = cfg.email || '';
+  $('cloudPassword').value = cfg.password || '';
+
+  const isSecret = k => {
+    if (k.startsWith('sb_secret_')) return true;
+    try { return JSON.parse(atob(k.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).role === 'service_role'; } catch (e) { return false; }
+  };
+  const form = () => ({
+    on: $('cloudOn').value === '1',
+    url: $('cloudUrl').value.trim().replace(/\/+$/, ''),
+    key: $('cloudKey').value.trim(),
+    email: $('cloudEmail').value.trim(),
+    password: $('cloudPassword').value
+  });
+  let db = null;
+  const actions = {
+    async save() {
+      const next = form();
+      if (isSecret(next.key)) return alert('这是 secret / service_role key，不能用在网页里。');
+      if (next.on && !(/^https:\/\//.test(next.url) && next.key)) return alert('开启云同步需要填写 https 开头的 Project URL 和 key。');
+      // 关闭同步、换项目或换账号时先退出
+      if (db && (!next.on || next.url !== url || next.key !== key || next.email !== (cfg.email || ''))) await db.auth.signOut({ scope: 'local' });
+      localStorage.setItem(CFG_KEY, JSON.stringify(next));
+      location.reload();
+    },
+    async test() {
+      const next = form();
+      if (isSecret(next.key)) return alert('这是 secret / service_role key，不能用在网页里。');
+      status('测试中…');
+      try {
+        const res = await fetch(next.url + '/auth/v1/settings', { headers: { apikey: next.key } });
+        status(res.ok ? '✅ URL 和 key 可以连接' : `❌ 连接被拒绝（${res.status}），请检查 key`);
+      } catch (e) { status('❌ 无法连接，请检查 URL 和网络'); }
+    },
+    show() {
+      const reveal = $('cloudKey').type === 'password';
+      $('cloudKey').type = $('cloudPassword').type = reveal ? 'text' : 'password';
+      card.querySelector('[data-act=show]').textContent = reveal ? '隐藏 key 和密码' : '显示 key 和密码';
+    },
+    async reset() {
+      if (!confirm('确定清除本机保存的连接信息和密码吗？旅行数据不受影响。')) return;
+      if (db) await db.auth.signOut({ scope: 'local' });
+      localStorage.removeItem(CFG_KEY);
+      location.reload();
+    }
+  };
+  card.querySelectorAll('[data-act]').forEach(b => { b.onclick = actions[b.dataset.act]; });
+
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+  if (!enabled) return status('已关闭 · 本地模式');
+  if (!url || !key) return status('未配置，数据只存在本机');
+  if (!window.supabase) return status('同步组件未加载，数据暂存本机');
+  try { db = window.supabase.createClient(url, key); }
+  catch (e) { return status('Project URL 格式不正确'); }
+
+  // jsonb 会打乱键的顺序，比较前要先排序
+  const canon = v => v === undefined ? undefined : JSON.stringify(v, (k, x) =>
+    x && typeof x === 'object' && !Array.isArray(x)
+      ? Object.fromEntries(Object.keys(x).sort().map(n => [n, x[n]])) : x);
+
+  function flatten(d) {
+    const out = { 'settings/main': d.settings, 'budgets/main': d.budgets };
+    LISTS.forEach(k => d[k].forEach(x => { out[`${k}/${x.id}`] = x; }));
+    Object.entries(d.dayBudgets).forEach(([day, v]) => { out[`dayBudgets/${day}`] = { v }; });
+    return out;
+  }
+
+  function unflatten(map) {
+    const d = { settings: map['settings/main'], budgets: map['budgets/main'], dayBudgets: {}, schedules: [], expenses: [], checklist: [] };
+    for (const [key, val] of Object.entries(map)) {
+      const [kind, id] = [key.slice(0, key.indexOf('/')), key.slice(key.indexOf('/') + 1)];
+      if (LISTS.includes(kind)) d[kind].push(val);
+      if (kind === 'dayBudgets') d.dayBudgets[id] = val.v;
+    }
+    return normalizeData(d);
+  }
+
+  // 第一个旅行沿用旧的 kind，其他旅行在 kind 前加 "旅行ID:"
+  function flattenTrips(trips) {
+    const out = {};
+    for (const [id, trip] of Object.entries(trips)) {
+      const prefix = id === 'main' ? '' : id + ':';
+      for (const [key, val] of Object.entries(flatten(trip))) out[prefix + key] = val;
+    }
+    return out;
+  }
+
+  function unflattenTrips(map) {
+    const groups = {};
+    for (const [key, val] of Object.entries(map)) {
+      const colon = key.indexOf(':'), slash = key.indexOf('/');
+      const scoped = colon > -1 && colon < slash;
+      const id = scoped ? key.slice(0, colon) : 'main';
+      (groups[id] ||= {})[scoped ? key.slice(colon + 1) : key] = val;
+    }
+    // 没有 settings 的是已删除旅行的残留记录
+    return Object.fromEntries(Object.entries(groups)
+      .filter(([, g]) => g['settings/main']).map(([id, g]) => [id, unflatten(g)]));
+  }
+
+  async function fetchAll() {
+    const out = {};
+    for (let from = 0; ; from += 500) {   // 分页，避免漏行被当成“已删除”
+      const { data, error } = await db.from('records').select('*').order('kind').order('id').range(from, from + 499);
+      if (error) throw error;
+      data.forEach(r => { out[`${r.kind}/${r.id}`] = r.data; });
+      if (data.length < 500) return out;
+    }
+  }
+
+  const split = key => ({ kind: key.slice(0, key.indexOf('/')), id: key.slice(key.indexOf('/') + 1) });
+  let busy = false, again = false, timer;
+
+  async function sync() {
+    const { data: { session } } = await db.auth.getSession();
+    if (!session) return signIn();
+    if (busy) { again = true; return; }
+    if (document.querySelector('.modal-backdrop.open')) return schedule(5000);   // 编辑中不打断
+    busy = true;
+    try {
+      status('同步中…');
+      // 不在成员名单时 RLS 会返回空结果，必须先拦住，否则会误删本机数据
+      const me = await db.from('members').select('user_id').eq('user_id', session.user.id);
+      if (me.error) throw me.error;
+      if (!me.data.length) return status('此账号未加入账本（检查 members 表）');
+
+      const remote = await fetchAll();
+      let base = JSON.parse(localStorage.getItem(BASE_KEY) || 'null');
+      const local = flattenTrips(Trips.all());
+      const cloudEmpty = !Object.keys(remote).length;
+      if (cloudEmpty) base = {};
+      const firstJoin = !base;
+      if (firstJoin) {
+        localStorage.setItem(BACKUP_KEY, JSON.stringify(Trips.all()));
+        base = {};
+      }
+
+      const merged = {}, upserts = [], removals = [];
+      for (const key of new Set([...Object.keys(local), ...Object.keys(remote), ...Object.keys(base)])) {
+        const l = local[key], r = remote[key], ls = canon(l), rs = canon(r);
+        let win = l;
+        if (firstJoin) win = r;   // 首次加入已有账本：以云端为准
+        else if (ls !== rs) {
+          if (ls === base[key]) win = r;
+          else if (rs !== base[key]) {   // 两边都改过
+            if (l === undefined || (r && (r.updatedAt || 0) > (l.updatedAt || 0))) win = r;
+          }
+        }
+        if (win !== undefined) merged[key] = win;
+        if (canon(win) !== rs) {
+          if (win === undefined) removals.push(split(key));
+          else upserts.push({ ...split(key), data: win });
+        }
+      }
+
+      if (canon(merged) !== canon(local)) {
+        Trips.replace(unflattenTrips(merged));
+        saveLocal();
+        renderAll();
+      }
+      if (upserts.length) {
+        const { error } = await db.from('records').upsert(upserts);
+        if (error) throw error;
+      }
+      for (const { kind, id } of removals) {
+        const { error } = await db.from('records').delete().match({ kind, id });
+        if (error) throw error;
+      }
+      localStorage.setItem(BASE_KEY, JSON.stringify(Object.fromEntries(Object.entries(merged).map(([k, v]) => [k, canon(v)]))));
+      status(`已登录 ${session.user.email}，已同步 ${new Date().toLocaleTimeString()}`);
+      if (firstJoin) alert('已载入云端账本。本机原有数据已备份在浏览器中。');
+    } catch (e) {
+      status('暂时无法同步，数据已存本机');
+      console.warn(e);
+    } finally {
+      busy = false;
+      if (again) { again = false; schedule(); }
+    }
+  }
+
+  function schedule(ms = 1500) { clearTimeout(timer); timer = setTimeout(sync, ms); }
+  const saveLocal = persistData;
+  persistData = function () { saveLocal(); schedule(); };
+
+  let authFailed = false;
+  async function signIn() {
+    if (!cfg.email || !cfg.password) return status('未登录：请填写邮箱和密码后保存');
+    if (authFailed) return;
+    status('登录中…');
+    const { error } = await db.auth.signInWithPassword({ email: cfg.email, password: cfg.password });
+    if (!error) return schedule(0);
+    authFailed = !!error.status && error.status < 500;   // 密码错误就不反复重试
+    status('登录失败：' + error.message);
+  }
+
+  addEventListener('online', sync);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
+  setInterval(() => { if (!document.hidden) sync(); }, 30000);
+  sync();
+})();
+</script>
 </body>
 </html>
