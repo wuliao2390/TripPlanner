@@ -2294,11 +2294,9 @@ const SUPABASE_KEY = '';   // publishable 或 anon key
     </div>
     ${input('cloudUrl', 'Project URL', 'url', 'placeholder="https://xxxx.supabase.co"')}
     ${input('cloudKey', 'Publishable (anon) key', 'password', 'autocomplete="off"')}
-    <div class="grid-2">
-      ${input('cloudEmail', '登录邮箱（自动登录）', 'email', 'autocomplete="username"')}
-      ${input('cloudPassword', '登录密码', 'password', 'autocomplete="current-password"')}
-    </div>
-    <p style="margin-bottom:10px;font-size:.76rem;color:var(--text-muted);">只能填 publishable / anon key。邮箱和密码会<strong>以明文保存在本浏览器</strong>，请勿在共用设备上使用。</p>
+    ${input('cloudEmail', '登录邮箱（Email）', 'email', 'autocomplete="username" placeholder="your@email.com"')}
+    ${input('cloudPassword', '同步密码', 'password', 'autocomplete="current-password"')}
+    <p style="margin-bottom:10px;font-size:.76rem;color:var(--text-muted);">只能填 publishable / anon key。两台设备请用同一个邮箱。密码会<strong>以明文保存在本浏览器</strong>，请勿在共用设备上使用。</p>
     <div style="display:flex;flex-wrap:wrap;gap:8px;">
       <button type="button" class="btn btn-primary" data-act="save">保存并刷新</button>
       <button type="button" class="btn btn-outline" data-act="test">测试连接</button>
@@ -2311,8 +2309,8 @@ const SUPABASE_KEY = '';   // publishable 或 anon key
   $('cloudOn').value = enabled ? '1' : '0';
   $('cloudUrl').value = url;
   $('cloudKey').value = key;
-  $('cloudEmail').value = cfg.email || '';
   $('cloudPassword').value = cfg.password || '';
+  $('cloudEmail').value = cfg.email || '';
 
   const isSecret = k => {
     if (k.startsWith('sb_secret_')) return true;
@@ -2411,17 +2409,15 @@ const SUPABASE_KEY = '';   // publishable 或 anon key
       .filter(([, g]) => g['settings/main']).map(([id, g]) => [id, unflatten(g)]));
   }
 
-  async function fetchAll() {
-    const out = {};
-    for (let from = 0; ; from += 500) {   // 分页，避免漏行被当成“已删除”
-      const { data, error } = await db.from('records').select('*').order('kind').order('id').range(from, from + 499);
-      if (error) throw error;
-      data.forEach(r => { out[`${r.kind}/${r.id}`] = r.data; });
-      if (data.length < 500) return out;
-    }
+  // 整本账存成一行，revision 用来防止两台设备互相覆盖
+  let channel = null;
+  function listen() {
+    if (channel || !db.channel) return;
+    channel = db.channel('tripledger')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'tripledger_data' }, () => schedule(500))
+      .subscribe();
   }
 
-  const split = key => ({ kind: key.slice(0, key.indexOf('/')), id: key.slice(key.indexOf('/') + 1) });
   let busy = false, again = false, timer;
 
   async function sync() {
@@ -2432,13 +2428,13 @@ const SUPABASE_KEY = '';   // publishable 或 anon key
     busy = true;
     try {
       status('同步中…');
-      // 不在成员名单时 RLS 会返回空结果，必须先拦住，否则会误删本机数据
-      const me = await db.from('members').select('user_id').eq('user_id', session.user.id);
-      if (me.error) throw me.error;
-      if (!me.data.length) return status('此账号未加入账本（检查 members 表）');
-
-      const remote = await fetchAll();
-      let base = JSON.parse(localStorage.getItem(BASE_KEY) || 'null');
+      listen();
+      const uid_ = session.user.id;
+      const row = await db.from('tripledger_data').select('data,revision').eq('user_id', uid_).maybeSingle();
+      if (row.error) throw row.error;
+      const remote = row.data?.data || {};
+      const baseKey = BASE_KEY + ':' + uid_;
+      let base = JSON.parse(localStorage.getItem(baseKey) || 'null');
       const local = flattenTrips(Trips.all());
       const cloudEmpty = !Object.keys(remote).length;
       if (cloudEmpty) base = {};
@@ -2448,7 +2444,8 @@ const SUPABASE_KEY = '';   // publishable 或 anon key
         base = {};
       }
 
-      const merged = {}, upserts = [], removals = [];
+      const merged = {};
+      let changed = !row.data;
       for (const key of new Set([...Object.keys(local), ...Object.keys(remote), ...Object.keys(base)])) {
         const l = local[key], r = remote[key], ls = canon(l), rs = canon(r);
         let win = l;
@@ -2460,10 +2457,7 @@ const SUPABASE_KEY = '';   // publishable 或 anon key
           }
         }
         if (win !== undefined) merged[key] = win;
-        if (canon(win) !== rs) {
-          if (win === undefined) removals.push(split(key));
-          else upserts.push({ ...split(key), data: win });
-        }
+        if (canon(win) !== rs) changed = true;
       }
 
       if (canon(merged) !== canon(local)) {
@@ -2471,16 +2465,17 @@ const SUPABASE_KEY = '';   // publishable 或 anon key
         saveLocal();
         renderAll();
       }
-      if (upserts.length) {
-        const { error } = await db.from('records').upsert(upserts);
-        if (error) throw error;
+      if (changed) {
+        const table = db.from('tripledger_data');
+        const res = await (row.data
+          ? table.update({ data: merged, revision: row.data.revision + 1, updated_at: new Date().toISOString() })
+              .eq('user_id', uid_).eq('revision', row.data.revision).select('revision')
+          : table.insert({ user_id: uid_, data: merged }).select('revision'));
+        if (res.error) throw res.error;
+        if (!res.data.length) { again = true; return; }   // 别的设备刚写入，重新合并
       }
-      for (const { kind, id } of removals) {
-        const { error } = await db.from('records').delete().match({ kind, id });
-        if (error) throw error;
-      }
-      localStorage.setItem(BASE_KEY, JSON.stringify(Object.fromEntries(Object.entries(merged).map(([k, v]) => [k, canon(v)]))));
-      status(`已登录 ${session.user.email}，已同步 ${new Date().toLocaleTimeString()}`);
+      localStorage.setItem(baseKey, JSON.stringify(Object.fromEntries(Object.entries(merged).map(([k, v]) => [k, canon(v)]))));
+      status(`已登录 ${session.user.email || ''}，已同步 ${new Date().toLocaleTimeString()}`);
       if (firstJoin) alert('已载入云端账本。本机原有数据已备份在浏览器中。');
     } catch (e) {
       status('暂时无法同步，数据已存本机');
