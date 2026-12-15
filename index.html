@@ -1465,8 +1465,18 @@
     return `<div class="item-money">
       <span>预算：${item.budget == null ? '未填' : 'MYR ' + fmt(item.budget)}</span>
       <span class="${over ? 'over' : ''}">实际：MYR ${fmt(spent)}（${list.length} 笔）</span>${legacy}
+      <button class="btn btn-outline btn-sm" onclick="openBudgetForItem('${escapeHTML(item.id)}')">${item.budget == null ? '+ 添加预算' : '✏️ 改预算'}</button>
       <button class="btn btn-outline btn-sm" onclick="openExpenseModal(null, '${escapeHTML(item.id)}')">+ 记一笔</button>
     </div>`;
+  }
+
+  // 快捷设置预算：打开该行程的编辑窗口，并直接定位到预算输入框
+  function openBudgetForItem(id) {
+    openScheduleModal(id);
+    setTimeout(() => {
+      const el = document.getElementById('schedBudget');
+      el.focus(); el.select();
+    }, 60);
   }
 
   function fillExpenseSchedules(selected) {
