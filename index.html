@@ -721,7 +721,6 @@
         <select id="filterMethod" class="form-control" onchange="renderExpenses()">
           <option value="ALL">全部付款方式</option>
           <option value="现金 (MYR)">现金 (MYR)</option>
-          <option value="现金 (CNY)">现金 (CNY)</option>
               <option value="现金 (外币)">现金 (外币)</option>
           <option value="信用卡/Visa/Master">信用卡/Visa/Master</option>
           <option value="支付宝 / 微信支付">支付宝 / 微信支付</option>
@@ -960,7 +959,6 @@
           <label class="form-label" for="expMethod">付款方式</label>
           <select id="expMethod" class="form-control" required>
             <option value="现金 (MYR)">现金 (MYR)</option>
-            <option value="现金 (CNY)">现金 (CNY)</option>
               <option value="现金 (外币)">现金 (外币)</option>
             <option value="信用卡/Visa/Master">信用卡/Visa/Master</option>
             <option value="支付宝 / 微信支付">支付宝 / 微信支付</option>
@@ -1196,7 +1194,7 @@
           day: Math.max(1, parseInt(e.day, 10) || 1),
           time: timeRe.test(e.time) ? e.time : '00:00',
           category: CATEGORIES.includes(e.category) ? e.category : '其他',
-          method: toStr(e.method, 40) || '现金 (MYR)',
+          method: (toStr(e.method, 40) || '现金 (MYR)').replace('现金 (CNY)', '现金 (外币)'),   // 旧记录并入「现金 (外币)」
           currency,
           amount: parseFloat(e.amount),
           payer: tIds.has(e.payer) ? e.payer : (tIds.has(legacyPayer[e.payer]) ? legacyPayer[e.payer] : allIds[0]),
