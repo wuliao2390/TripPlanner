@@ -908,15 +908,10 @@
           <option value="🚫 无">🚫 无</option>
         </select>
       </div>
-      <div class="grid-2">
-        <div class="form-group">
-          <label class="form-label" for="schedBudget">预算 (MYR)</label>
-          <input type="number" id="schedBudget" class="form-control" min="0" step="0.01" inputmode="decimal" placeholder="可不填" />
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="schedCategory">预算分类</label>
-          <select id="schedCategory" class="form-control"></select>
-        </div>
+      <div class="form-group">
+        <label class="form-label">预算 (MYR) · 每笔可选不同分类，可不填</label>
+        <div id="schedBudgetLines"></div>
+        <button type="button" class="btn btn-outline btn-sm" onclick="addBudgetLine()">+ 再加一笔预算</button>
       </div>
       <div class="form-group">
         <label class="form-label" for="schedNote">备注 (航班号、预订编码、注意事项等)</label>
@@ -1169,6 +1164,16 @@
 
     const timeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
 
+    // 一个行程可有多笔预算：budgetLines = [{amount, category}]；budget 为合计，category 为第一笔的分类
+    const normLines = s => (Array.isArray(s.budgetLines) ? s.budgetLines : [])
+      .map(l => ({
+        amount: optMoney(l && l.amount),
+        category: l && Object.keys(budgets).includes(l.category) ? l.category : '其他'
+      }))
+      .filter(l => l.amount != null)
+      .slice(0, 20);
+    const sumLines = ls => Math.round(ls.reduce((t, l) => t + l.amount, 0) * 100) / 100;
+
     const usedS = new Set();
     const schedules = (Array.isArray(raw.schedules) ? raw.schedules : [])
       .filter(s => s && typeof s === 'object')
@@ -1180,8 +1185,9 @@
         transport: toStr(s.transport, 40) || '📍 景点/自由活动',
         note: toStr(s.note, 1000),
         mapQuery: toStr(s.mapQuery, 300),
-        budget: optMoney(s.budget),
-        category: Object.keys(budgets).includes(s.category) ? s.category : '其他',
+        budget: normLines(s).length ? sumLines(normLines(s)) : optMoney(s.budget),
+        category: normLines(s).length ? normLines(s)[0].category : (Object.keys(budgets).includes(s.category) ? s.category : '其他'),
+        budgetLines: normLines(s),
         actual: optMoney(s.actual),
         updatedAt: toTs(s.updatedAt)
       }));
@@ -1463,19 +1469,55 @@
     const over = item.budget != null && Math.round(spent * 100) > Math.round(item.budget * 100);
     const legacy = !list.length && item.actual != null ? `<span>旧手填 MYR ${fmt(item.actual)}（未入账）</span>` : '';
     return `<div class="item-money">
-      <span>预算：${item.budget == null ? '未填' : 'MYR ' + fmt(item.budget)}</span>
+      <span>预算：${item.budget == null ? '未填' : 'MYR ' + fmt(item.budget)}${budgetLinesOf(item).length > 1 ? '（' + budgetLinesOf(item).map(l => (CAT_ICONS[l.category] || '🏷️') + ' ' + escapeHTML(l.category) + ' ' + fmt(l.amount)).join(' · ') + '）' : ''}</span>
       <span class="${over ? 'over' : ''}">实际：MYR ${fmt(spent)}（${list.length} 笔）</span>${legacy}
-      <button class="btn btn-outline btn-sm" onclick="openBudgetForItem('${escapeHTML(item.id)}')">${item.budget == null ? '+ 添加预算' : '✏️ 改预算'}</button>
+      <button class="btn btn-outline btn-sm" onclick="openBudgetForItem('${escapeHTML(item.id)}')">${item.budget == null ? '+ 添加预算' : '+ 加一笔预算'}</button>
       <button class="btn btn-outline btn-sm" onclick="openExpenseModal(null, '${escapeHTML(item.id)}')">+ 记一笔</button>
     </div>`;
   }
 
-  // 快捷设置预算：打开该行程的编辑窗口，并直接定位到预算输入框
+  // ---- 行程的多笔预算 ----
+  function budgetLinesOf(item) {
+    if (Array.isArray(item.budgetLines) && item.budgetLines.length) return item.budgetLines;
+    return item.budget != null ? [{ amount: item.budget, category: item.category || '其他' }] : [];
+  }
+  function budgetLineRowHTML(line) {
+    const names = Object.keys(appData.budgets);
+    const cat = names.includes(line.category) ? line.category : '其他';
+    return `<div class="budget-line" style="display:flex; gap:8px; align-items:center; margin-bottom:8px;">
+      <input type="number" class="form-control bl-amount" style="flex:1; min-width:0;" min="0" step="0.01" inputmode="decimal" placeholder="金额" value="${line.amount ?? ''}">
+      <select class="form-control bl-cat" style="flex:1; min-width:0;">${names.map(c => `<option value="${escapeHTML(c)}" ${c === cat ? 'selected' : ''}>${CAT_ICONS[c] || '🏷️'} ${escapeHTML(c)}</option>`).join('')}</select>
+      <button type="button" class="btn btn-outline btn-sm" aria-label="删除这笔预算" onclick="removeBudgetLine(this)">✕</button>
+    </div>`;
+  }
+  function setBudgetLines(lines) {
+    const list = lines.length ? lines : [{ amount: '', category: '其他' }];
+    document.getElementById('schedBudgetLines').innerHTML = list.map(budgetLineRowHTML).join('');
+  }
+  function addBudgetLine() {
+    const box = document.getElementById('schedBudgetLines');
+    box.insertAdjacentHTML('beforeend', budgetLineRowHTML({ amount: '', category: '其他' }));
+    box.lastElementChild.querySelector('.bl-amount').focus();
+  }
+  function removeBudgetLine(btn) {
+    const box = document.getElementById('schedBudgetLines');
+    if (box.children.length <= 1) { btn.closest('.budget-line').querySelector('.bl-amount').value = ''; return; }
+    btn.closest('.budget-line').remove();
+  }
+  function readBudgetLines() {
+    const rows = [...document.querySelectorAll('#schedBudgetLines .budget-line')];
+    const lines = rows
+      .map(r => ({ amount: optMoney(r.querySelector('.bl-amount').value), category: r.querySelector('.bl-cat').value }))
+      .filter(l => l.amount != null);
+    return { lines, firstCategory: rows[0]?.querySelector('.bl-cat').value || '其他' };
+  }
+
+  // 快捷加预算：打开该行程的编辑窗口；已有预算就新增一笔空白预算，没有就定位到第一笔
   function openBudgetForItem(id) {
     openScheduleModal(id);
     setTimeout(() => {
-      const el = document.getElementById('schedBudget');
-      el.focus(); el.select();
+      const first = document.querySelector('#schedBudgetLines .bl-amount');
+      if (first && first.value !== '') addBudgetLine(); else if (first) first.focus();
     }, 60);
   }
 
@@ -1623,8 +1665,7 @@
       document.getElementById('schedTransport').value = item.transport;
       document.getElementById('schedNote').value = item.note || '';
       document.getElementById('schedMap').value = item.mapQuery || '';
-      document.getElementById('schedBudget').value = item.budget ?? '';
-      document.getElementById('schedCategory').value = item.category || '其他';
+      setBudgetLines(budgetLinesOf(item));
     } else {
       document.getElementById('scheduleModalTitle').textContent = '添加行程节点';
       document.getElementById('schedId').value = '';
@@ -1634,8 +1675,7 @@
       document.getElementById('schedTransport').value = '🚇 地铁/轻轨';
       document.getElementById('schedNote').value = '';
       document.getElementById('schedMap').value = '';
-      document.getElementById('schedBudget').value = '';
-      document.getElementById('schedCategory').value = '其他';
+      setBudgetLines([]);
     }
     document.getElementById('scheduleModal').classList.add('open');
   }
@@ -1643,6 +1683,7 @@
   function saveScheduleItem(e) {
     e.preventDefault();
     const id = document.getElementById('schedId').value;
+    const { lines: bLines, firstCategory } = readBudgetLines();
     const payload = {
       id: id || uid('s_'),
       day: Number(document.getElementById('schedDay').value),
@@ -1651,8 +1692,9 @@
       transport: document.getElementById('schedTransport').value,
       note: document.getElementById('schedNote').value.trim(),
       mapQuery: document.getElementById('schedMap').value.trim(),
-      budget: optMoney(document.getElementById('schedBudget').value),
-      category: document.getElementById('schedCategory').value,
+      budget: bLines.length ? Math.round(bLines.reduce((t, l) => t + l.amount, 0) * 100) / 100 : null,
+      category: bLines[0]?.category || firstCategory,
+      budgetLines: bLines,
       actual: appData.schedules.find(s => s.id === id)?.actual ?? null,
       updatedAt: Date.now()
     };
@@ -1719,7 +1761,7 @@
       const isOver = spent > budget;
       const isWarn = !isOver && budget > 0 && (spent / budget) >= 0.85;
       const fillClass = isOver ? 'over' : (isWarn ? 'warn' : '');
-      const planned = appData.schedules.filter(s => s.category === cat).reduce((sum, s) => sum + (s.budget || 0), 0);
+      const planned = appData.schedules.reduce((sum, s) => sum + budgetLinesOf(s).filter(l => l.category === cat).reduce((t, l) => t + (l.amount || 0), 0), 0);
 
       return `
         <div class="progress-wrap">
@@ -1972,7 +2014,7 @@
 
   function renderCategories() {
     const names = Object.keys(appData.budgets);
-    ['expCategory', 'schedCategory'].forEach(id => {
+    ['expCategory'].forEach(id => {
       const select = document.getElementById(id), value = select.value;
       select.innerHTML = names.map(c => `<option value="${escapeHTML(c)}">${CAT_ICONS[c] || '🏷️'} ${escapeHTML(c)}</option>`).join('');
       select.value = names.includes(value) ? value : names[0];
@@ -1999,6 +2041,9 @@
     else delete appData.budgets[from];
     [...appData.expenses, ...appData.schedules].filter(x => x.category === from)
       .forEach(x => { x.category = to || '其他'; x.updatedAt = Date.now(); });
+    appData.schedules.forEach(sc => (sc.budgetLines || []).forEach(l => {
+      if (l.category === from) { l.category = to || '其他'; sc.updatedAt = Date.now(); }
+    }));
     persistData();
     renderAll();
   }
