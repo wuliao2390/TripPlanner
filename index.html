@@ -817,7 +817,7 @@
         <button class="btn btn-primary btn-sm" onclick="addTraveler()">+ 添加成员</button>
       </div>
       <p style="font-size:0.82rem; color:var(--text-muted); margin-bottom:12px;">
-        设置几个人出行、每个人叫什么。记账时选择谁付款、谁分摊，结算页会自动算出谁该转给谁。已有账单涉及的成员不能删除，可以直接改名。
+        设置几个人出行、每个人叫什么；填上登录账号，对方就能看到并编辑此旅行。记账时选择谁付款、谁分摊，结算页会自动算出谁该转给谁。已有账单涉及的成员不能删除，可以直接改名。
       </p>
       <div id="travelerList"></div>
     </div>
@@ -1124,9 +1124,10 @@
       .slice(0, MAX_TRAVELERS)
       .map((t, i) => ({
         id: safeId(t.id, 'p_', used),
-        name: toStr(t.name, 20).trim() || `成员${i + 1}`
+        name: toStr(t.name, 20).trim() || `成员${i + 1}`,
+        email: toStr(t.email, 120).trim().toLowerCase()
       }));
-    return list.length >= 2 ? list : clone(DEFAULT_TRAVELERS);
+    return list.length >= 1 ? list : clone(DEFAULT_TRAVELERS);
   }
 
   function normalizeData(raw) {
@@ -1728,6 +1729,7 @@
   }
 
   function fillExpensePeople(payerId, shareIds) {
+    if (!payerId) payerId = getTravelers().find(t => t.email && window.tripAccounts?.mine(t.email))?.id;
     const ts = getTravelers();
     const sel = document.getElementById('expPayer');
     sel.innerHTML = ts.map(t => `<option value="${escapeHTML(t.id)}">${escapeHTML(t.name)}</option>`).join('');
@@ -2084,14 +2086,54 @@
   // ==================== 出行成员管理 ====================
   function renderTravelers() {
     const ts = getTravelers();
+    const acc = window.tripAccounts;   // 云同步开启时才有
     document.getElementById('travelerList').innerHTML = ts.map((t, i) => `
-      <div style="display:flex; gap:8px; align-items:center; margin-bottom:8px;">
-        <span style="width:12px; height:12px; border-radius:50%; flex-shrink:0; background:${PERSON_COLORS[i % PERSON_COLORS.length][1]};"></span>
-        <input type="text" class="form-control" maxlength="20" value="${escapeHTML(t.name)}"
-               aria-label="成员 ${i + 1} 的名字" onchange="renameTraveler('${escapeHTML(t.id)}', this)">
-        <button class="btn btn-danger btn-sm" onclick="removeTraveler('${escapeHTML(t.id)}')" ${ts.length <= 2 ? 'disabled' : ''}>删除</button>
+      <div style="display:flex; gap:8px; align-items:flex-start; margin-bottom:12px;">
+        <span style="width:12px; height:12px; margin-top:13px; border-radius:50%; flex-shrink:0; background:${PERSON_COLORS[i % PERSON_COLORS.length][1]};"></span>
+        <div style="flex:1; min-width:0;">
+          <input type="text" class="form-control" maxlength="20" value="${escapeHTML(t.name)}"
+                 aria-label="成员 ${i + 1} 的名字" onchange="renameTraveler('${escapeHTML(t.id)}', this)">
+          <input type="text" class="form-control" style="margin-top:6px;" maxlength="120" autocapitalize="none" spellcheck="false"
+                 value="${escapeHTML(t.email && acc ? acc.short(t.email) : t.email || '')}" placeholder="登录账号 Email 或账号 ID（选填）"
+                 aria-label="成员 ${i + 1} 的登录账号" onchange="setTravelerEmail('${escapeHTML(t.id)}', this)">
+          ${t.email && acc ? `<div style="font-size:.74rem; margin-top:3px; color:var(--text-muted);">${acc.has(t.email) ? '✅ 已连接，可查看此旅行' : '⚠️ 尚未连接，请创建人重新输入账号'}${acc.mine(t.email) ? '（我）' : ''}</div>` : ''}
+        </div>
+        <button class="btn btn-danger btn-sm" style="white-space:nowrap; flex-shrink:0;" onclick="removeTraveler('${escapeHTML(t.id)}')" ${ts.length <= 1 ? 'disabled' : ''}>删除</button>
       </div>`).join('') +
-      `<div style="font-size:0.78rem; color:var(--text-muted);">当前 ${ts.length} 人出行（可设置 2–${MAX_TRAVELERS} 人）</div>`;
+      `<div style="font-size:0.78rem; color:var(--text-muted);">当前 ${ts.length} 人出行（可设置 1–${MAX_TRAVELERS} 人）</div>`;
+  }
+
+  async function setTravelerEmail(id, input) {
+    const t = getTravelers().find(x => x.id === id);
+    if (!t) return;
+    const acc = window.tripAccounts, raw = input.value.trim().toLowerCase();
+    const email = raw && acc ? acc.norm(raw) : raw;
+    const old = t.email || '';
+    if (email === old && (!email || !acc || acc.has(email))) return;
+    if (email && getTravelers().some(x => x.id !== id && x.email === email)) {
+      alert('这个账号已经连接到另一位成员了'); renderTravelers(); return;
+    }
+    input.disabled = true;
+    if (email && acc) {
+      const error = await acc.link(email);
+      if (error) { alert(error); renderTravelers(); return; }
+    }
+    // 同步期间数据对象可能已更新，重新取一次
+    const current = getTravelers().find(x => x.id === id);
+    if (!current) return;
+    current.email = email;
+    persistData();
+    renderAll();
+    if (old && old !== email) await unlinkAccount(old);
+  }
+
+  // 账号不再对应任何成员时，询问是否收回访问权限
+  async function unlinkAccount(email) {
+    const acc = window.tripAccounts;
+    if (!acc || getTravelers().some(x => x.email === email) || !acc.canRemove(email)) return;
+    if (!confirm(`要同时取消「${acc.short(email)}」查看此旅行的权限吗？`)) return;
+    const error = await acc.unlink(email);
+    if (error) alert(error);
   }
 
   function addTraveler() {
@@ -2121,16 +2163,18 @@
 
   function removeTraveler(id) {
     const ts = getTravelers();
-    if (ts.length <= 2) { alert('至少需要 2 位成员'); return; }
+    if (ts.length <= 1) { alert('至少需要 1 位成员'); return; }
     const used = appData.expenses.filter(e => e.payer === id || (e.shareWith || []).includes(id)).length;
     if (used > 0) {
       alert(`「${personName(id)}」已涉及 ${used} 笔账单（付款或分摊），不能直接删除。\n请先修改或删除这些账单；只是想换名字的话，直接改名即可。`);
       return;
     }
     if (!confirm(`确定删除成员「${personName(id)}」吗？`)) return;
+    const email = ts.find(t => t.id === id)?.email;
     appData.settings.travelers = ts.filter(t => t.id !== id);
     persistData();
     renderAll();
+    if (email) unlinkAccount(email);
   }
 
   function saveTripSettings() {
@@ -2827,6 +2871,7 @@ const SUPABASE_KEY = '';   // publishable 或 anon key
     const typed = memBody.querySelector('#memEmail')?.value || '';
     memBody.innerHTML = html;
     memLast = html;
+    if (window.tripAccounts) renderTravelers();   // 更新成员的连接状态
     const box = memBody.querySelector('#memEmail');
     if (box) box.value = typed;
   }
@@ -2858,6 +2903,39 @@ const SUPABASE_KEY = '';   // publishable 或 anon key
       renderMembers();
     }
   });
+
+  let myEmail = '';
+  db.auth.onAuthStateChange((ev, session) => { myEmail = (session?.user?.email || '').toLowerCase(); });
+  const members = () => (memCache[Trips.currentId()]?.list || []);
+  const find = email => members().find(m => (m.email || '').toLowerCase() === email);
+  const amOwner = () => !!me && cloudMeta[Trips.currentId()]?.owner === me;
+  window.tripAccounts = {
+    norm: v => normLogin(v).toLowerCase(),
+    short: v => shortLogin(v),
+    has: email => !!find(email),
+    mine: email => email === myEmail,
+    canRemove: email => amOwner() && !!find(email) && find(email).user_id !== me,
+    async link(email) {
+      const id = Trips.currentId();
+      if (find(email)) return '';
+      if (!me) return '请先登录云同步';
+      if (!cloudMeta[id]) return '这个旅行还没同步到云端，请稍等几秒再试';
+      if (!amOwner()) return '只有旅行创建人可以连接新账号';
+      const r = await db.rpc('add_trip_member', { p_trip: id, p_email: email });
+      if (r.error) return '连接失败：' + r.error.message;
+      delete memCache[id];
+      await loadMembers(id);
+      return find(email) ? '' : '找不到这个账号，请先在「用户管理」里创建';
+    },
+    async unlink(email) {
+      const id = Trips.currentId();
+      const r = await db.rpc('remove_trip_member', { p_trip: id, p_user: find(email).user_id });
+      if (r.error) return r.error.message;
+      delete memCache[id];
+      await loadMembers(id);
+      return '';
+    }
+  };
 
   const renderBase = renderAll;
   renderAll = function () { renderBase(); renderMembers(); };
