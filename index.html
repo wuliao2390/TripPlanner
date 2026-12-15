@@ -434,6 +434,15 @@
       margin-top: 6px;
     }
 
+    .map-links { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+    .map-link {
+      display:inline-flex; align-items:center; gap:4px;
+      font-size:0.78rem; font-weight:600; text-decoration:none;
+      padding:4px 10px; border-radius:8px;
+      background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe;
+    }
+    .map-link:hover { background:#dbeafe; }
+
     .timeline-note {
       font-size: 0.83rem;
       color: var(--text-muted);
@@ -498,6 +507,13 @@
 
     .tag-me { background: #dbeafe; color: #1e40af; }
     .tag-wife { background: #fce7f3; color: #9d174d; }
+    .share-chip {
+      display:inline-flex; align-items:center; gap:6px; cursor:pointer;
+      padding:6px 12px; border:1px solid var(--border); border-radius:999px;
+      font-size:0.85rem; font-weight:600; background:#fff; user-select:none;
+    }
+    .share-chip input { width:16px; height:16px; accent-color: var(--primary); }
+    .share-chip:has(input:checked) { background:#eff6ff; border-color:#93c5fd; color:#1d4ed8; }
     .tag-split { background: #dcfce7; color: #166534; }
 
     .amount-col {
@@ -635,7 +651,7 @@
   <nav class="nav-tabs">
     <button class="nav-tab active" data-tab="planner">🗓️ 行程规划</button>
     <button class="nav-tab" data-tab="budget">💰 预算与记账</button>
-    <button class="nav-tab" data-tab="settlement">👫 双人结算</button>
+    <button class="nav-tab" data-tab="settlement">👥 多人结算</button>
     <button class="nav-tab" data-tab="checklist">🧳 行前清单</button>
     <button class="nav-tab" data-tab="settings">⚙️ 设置与备份</button>
   </nav>
@@ -705,8 +721,6 @@
         </select>
         <select id="filterPayer" class="form-control" onchange="renderExpenses()">
           <option value="ALL">全部付款人</option>
-          <option value="我">我付款</option>
-          <option value="老婆">老婆付款</option>
         </select>
         <select id="filterMethod" class="form-control" onchange="renderExpenses()">
           <option value="ALL">全部付款方式</option>
@@ -726,24 +740,13 @@
   <section id="tab-settlement" class="section-panel">
     <div class="card">
       <div class="card-header">
-        <div class="card-title">👫 夫妻双人消费与最终结算</div>
+        <div class="card-title">👥 多人消费与最终结算</div>
       </div>
       <p style="font-size:0.82rem; color:var(--text-muted); margin-bottom:12px;">
-        系统将每笔 <strong>CNY</strong> 支出按<strong>记账时保存的汇率</strong>折算为 <strong>MYR</strong>，统计双方实际垫付金额与各自应承担份额。下方 CNY 约合金额使用当前默认汇率（<span id="settleRateDisplay">0.6200</span>）。
+        系统将每笔 <strong>CNY</strong> 支出按<strong>记账时保存的汇率</strong>折算为 <strong>MYR</strong>，统计每位成员的实际垫付金额与应承担份额，并给出<strong>最少笔数</strong>的转账方案。成员可在「设置与备份」里添加或改名。下方 CNY 约合金额使用当前默认汇率（<span id="settleRateDisplay">0.6200</span>）。
       </p>
 
-      <div class="grid-2">
-        <div class="stat-box">
-          <div class="stat-label">👨 我 实际付款总额</div>
-          <div class="stat-value" id="mePaidTotal">MYR 0.00</div>
-          <div class="stat-sub" id="meShareTotal">应承担消费：MYR 0.00</div>
-        </div>
-        <div class="stat-box">
-          <div class="stat-label">👩 老婆 实际付款总额</div>
-          <div class="stat-value" id="wifePaidTotal">MYR 0.00</div>
-          <div class="stat-sub" id="wifeShareTotal">应承担消费：MYR 0.00</div>
-        </div>
-      </div>
+      <div class="grid-2" id="personStats"></div>
 
       <div class="settle-banner" id="settlementConclusion">
         暂无消费记录，当前无需结算。
@@ -810,6 +813,17 @@
 
     <div class="card">
       <div class="card-header">
+        <div class="card-title">👥 出行成员</div>
+        <button class="btn btn-primary btn-sm" onclick="addTraveler()">+ 添加成员</button>
+      </div>
+      <p style="font-size:0.82rem; color:var(--text-muted); margin-bottom:12px;">
+        设置几个人出行、每个人叫什么。记账时选择谁付款、谁分摊，结算页会自动算出谁该转给谁。已有账单涉及的成员不能删除，可以直接改名。
+      </p>
+      <div id="travelerList"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
         <div class="card-title">💾 数据备份与管理 (JSON)</div>
       </div>
       <p style="font-size:0.82rem; color:var(--text-muted); margin-bottom:12px;">
@@ -837,7 +851,7 @@
 <nav class="mobile-nav">
   <button class="active" data-tab="planner"><span class="nav-icon">🗓️</span>行程</button>
   <button data-tab="budget"><span class="nav-icon">💰</span>记账</button>
-  <button data-tab="settlement"><span class="nav-icon">👫</span>结算</button>
+  <button data-tab="settlement"><span class="nav-icon">👥</span>结算</button>
   <button data-tab="checklist"><span class="nav-icon">🧳</span>清单</button>
   <button data-tab="settings"><span class="nav-icon">⚙️</span>备份</button>
 </nav>
@@ -864,6 +878,10 @@
       <div class="form-group">
         <label class="form-label" for="schedPlace">地点 / 活动名称</label>
         <input type="text" id="schedPlace" class="form-control" placeholder="例如：抵达机场 / 办理酒店入住" required />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="schedMap">地图地址 / 链接（可选）</label>
+        <input type="text" id="schedMap" class="form-control" maxlength="300" placeholder="留空则用上面的地点名搜索；可填详细地址或粘贴谷歌地图链接" />
       </div>
       <div class="form-group">
         <label class="form-label" for="schedTransport">交通方式</label>
@@ -968,21 +986,16 @@
       </div>
       <div id="convertedPreview" style="font-size:0.78rem; color:var(--primary); margin:-4px 0 10px; font-weight:600;"></div>
 
-      <div class="grid-2">
-        <div class="form-group">
-          <label class="form-label" for="expPayer">实际付款人</label>
-          <select id="expPayer" class="form-control" required>
-            <option value="我">👨 我</option>
-            <option value="老婆">👩 老婆</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="expSplit">费用归属 / 分摊方式</label>
-          <select id="expSplit" class="form-control" required>
-            <option value="SHARED">👫 共同消费 (各承担 50%)</option>
-            <option value="ME_ONLY">👨 仅我个人消费</option>
-            <option value="WIFE_ONLY">👩 仅老婆个人消费</option>
-          </select>
+      <div class="form-group">
+        <label class="form-label" for="expPayer">实际付款人</label>
+        <select id="expPayer" class="form-control" required></select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">谁来分摊这笔费用（所选成员平均分担）</label>
+        <div id="expShareBox" style="display:flex; flex-wrap:wrap; gap:8px;"></div>
+        <div style="margin-top:8px; display:flex; gap:6px;">
+          <button type="button" class="btn btn-outline btn-sm" onclick="setAllShare(true)">全选</button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="setAllShare(false)">清空</button>
         </div>
       </div>
 
@@ -1014,8 +1027,13 @@
   const STORAGE_KEY = 'tripleder_couple_v1'; // 保持原键名，避免丢失已有数据
 
   const CATEGORIES = ['餐饮', '交通', '住宿', '门票', '购物', '其他'];
-  const PAYERS = ['我', '老婆'];
-  const SPLITS = ['SHARED', 'ME_ONLY', 'WIFE_ONLY'];
+  const DEFAULT_TRAVELERS = [{ id: 'p1', name: '我' }, { id: 'p2', name: '老婆' }];
+  const MAX_TRAVELERS = 12;
+  const PERSON_COLORS = [
+    ['#dbeafe', '#1e40af'], ['#fce7f3', '#9d174d'], ['#dcfce7', '#166534'], ['#fef3c7', '#92400e'],
+    ['#ede9fe', '#5b21b6'], ['#cffafe', '#155e75'], ['#fee2e2', '#991b1b'], ['#e0e7ff', '#3730a3'],
+    ['#fae8ff', '#86198f'], ['#ecfccb', '#3f6212'], ['#ffedd5', '#9a3412'], ['#e2e8f0', '#334155']
+  ];
   const CURRENCIES = ['MYR', 'CNY'];
   const FALLBACK_RATE = 0.62;
 
@@ -1024,7 +1042,8 @@
       tripName: '跨国双人浪漫之旅',
       startDate: '2027-01-15',
       totalDays: 5,
-      cnyToMyr: 0.6200
+      cnyToMyr: 0.6200,
+      travelers: [{ id: 'p1', name: '我' }, { id: 'p2', name: '老婆' }]
     },
     budgets: {
       '餐饮': 1500,
@@ -1098,6 +1117,18 @@
     return /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(new Date(s + 'T00:00:00').getTime());
   }
 
+  function normalizeTravelers(rawList) {
+    const used = new Set();
+    const list = (Array.isArray(rawList) ? rawList : [])
+      .filter(t => t && typeof t === 'object')
+      .slice(0, MAX_TRAVELERS)
+      .map((t, i) => ({
+        id: safeId(t.id, 'p_', used),
+        name: toStr(t.name, 20).trim() || `成员${i + 1}`
+      }));
+    return list.length >= 2 ? list : clone(DEFAULT_TRAVELERS);
+  }
+
   function normalizeData(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       throw new Error('数据不是有效的对象');
@@ -1110,7 +1141,8 @@
       tripName: toStr(rs.tripName, 60).trim() || D.settings.tripName,
       startDate: isValidDate(rs.startDate) ? rs.startDate : D.settings.startDate,
       totalDays: days >= 1 && days <= 60 ? days : D.settings.totalDays,
-      cnyToMyr: toPosNum(rs.cnyToMyr, D.settings.cnyToMyr)
+      cnyToMyr: toPosNum(rs.cnyToMyr, D.settings.cnyToMyr),
+      travelers: normalizeTravelers(rs.travelers)
     };
 
     // 预算：默认分类 + 导入的分类（只接受数值）
@@ -1135,11 +1167,16 @@
         place: toStr(s.place, 200),
         transport: toStr(s.transport, 40) || '📍 景点/自由活动',
         note: toStr(s.note, 1000),
+        mapQuery: toStr(s.mapQuery, 300),
         budget: optMoney(s.budget),
         category: CATEGORIES.includes(s.category) ? s.category : '其他',
         actual: optMoney(s.actual),
         updatedAt: toTs(s.updatedAt)
       }));
+
+    const allIds = settings.travelers.map(t => t.id);
+    const tIds = new Set(allIds);
+    const legacyPayer = { '我': 'p1', '老婆': 'p2' };   // 旧版两人数据迁移
 
     const usedE = new Set();
     const expenses = (Array.isArray(raw.expenses) ? raw.expenses : [])
@@ -1154,8 +1191,16 @@
           method: toStr(e.method, 40) || '现金 (MYR)',
           currency,
           amount: parseFloat(e.amount),
-          payer: PAYERS.includes(e.payer) ? e.payer : '我',
-          split: SPLITS.includes(e.split) ? e.split : 'SHARED',
+          payer: tIds.has(e.payer) ? e.payer : (tIds.has(legacyPayer[e.payer]) ? legacyPayer[e.payer] : allIds[0]),
+          shareWith: (() => {
+            let ids;
+            if (Array.isArray(e.shareWith)) ids = e.shareWith;
+            else if (e.split === 'ME_ONLY') ids = ['p1'];
+            else if (e.split === 'WIFE_ONLY') ids = ['p2'];
+            else ids = allIds;
+            ids = [...new Set(ids.filter(id => tIds.has(id)))];
+            return ids.length ? ids : allIds.slice();
+          })(),
           title: toStr(e.title, 200),
           updatedAt: toTs(e.updatedAt)
         };
@@ -1256,6 +1301,21 @@
     const num = parseFloat(amount) || 0;
     if (currency === 'MYR') return num;
     return num * toPosNum(rate, currentRate());
+  }
+
+  function getTravelers() { return appData.settings.travelers; }
+  function personIndex(id) { return getTravelers().findIndex(t => t.id === id); }
+  function personName(id) {
+    const t = getTravelers().find(t => t.id === id);
+    return t ? t.name : '（已移除成员）';
+  }
+  function personColor(id) {
+    const i = personIndex(id);
+    return PERSON_COLORS[(i < 0 ? 0 : i) % PERSON_COLORS.length];
+  }
+  function personTag(id, suffix) {
+    const c = personColor(id);
+    return `<span class="tag" style="background:${c[0]}; color:${c[1]};">${escapeHTML(personName(id))}${suffix || ''}</span>`;
   }
 
   function expMYR(e) {
@@ -1424,10 +1484,41 @@
           </div>
         </div>
         <div class="timeline-place">${escapeHTML(item.place)}</div>
+        ${mapLinksHTML(item, items)}
         ${item.note ? `<div class="timeline-note">${escapeHTML(item.note)}</div>` : ''}
         ${itemMoneyHTML(item)}
       </div>
     `).join('')}</div>`;
+  }
+
+  // ---- 地图链接 ----
+  function mapTarget(item) {
+    const q = (item.mapQuery || '').trim();
+    return q || (item.place || '').trim();
+  }
+  function travelModeOf(transport) {
+    if (/步行/.test(transport)) return 'walking';
+    if (/地铁|轻轨|高铁|火车|巴士/.test(transport)) return 'transit';
+    return 'driving';
+  }
+  function mapLinksHTML(item, dayItems) {
+    const target = mapTarget(item);
+    if (!target || item.transport.includes('飞机')) return '';
+    // 填的是链接就直接打开
+    if (/^https?:\/\//i.test(target)) {
+      return `<div class="map-links"><a class="map-link" href="${escapeHTML(target)}" target="_blank" rel="noopener">📍 打开地图</a></div>`;
+    }
+    const enc = encodeURIComponent;
+    const search = `https://www.google.com/maps/search/?api=1&query=${enc(target)}`;
+    // 起点：当天上一个行程；没有就用手机当前位置
+    const idx = dayItems.findIndex(x => x.id === item.id);
+    const prev = idx > 0 ? mapTarget(dayItems[idx - 1]) : '';
+    const origin = prev && !/^https?:\/\//i.test(prev) ? `&origin=${enc(prev)}` : '';
+    const nav = `https://www.google.com/maps/dir/?api=1${origin}&destination=${enc(target)}&travelmode=${travelModeOf(item.transport)}`;
+    return `<div class="map-links">
+      <a class="map-link" href="${search}" target="_blank" rel="noopener">📍 地图</a>
+      <a class="map-link" href="${nav}" target="_blank" rel="noopener">🧭 导航${prev ? '（从上一站）' : ''}</a>
+    </div>`;
   }
 
   function openScheduleModal(id = null) {
@@ -1448,6 +1539,7 @@
       document.getElementById('schedPlace').value = item.place;
       document.getElementById('schedTransport').value = item.transport;
       document.getElementById('schedNote').value = item.note || '';
+      document.getElementById('schedMap').value = item.mapQuery || '';
       document.getElementById('schedBudget').value = item.budget ?? '';
       document.getElementById('schedCategory').value = item.category || '其他';
     } else {
@@ -1458,6 +1550,7 @@
       document.getElementById('schedPlace').value = '';
       document.getElementById('schedTransport').value = '🚇 地铁/轻轨';
       document.getElementById('schedNote').value = '';
+      document.getElementById('schedMap').value = '';
       document.getElementById('schedBudget').value = '';
       document.getElementById('schedCategory').value = '其他';
     }
@@ -1474,6 +1567,7 @@
       place: document.getElementById('schedPlace').value.trim(),
       transport: document.getElementById('schedTransport').value,
       note: document.getElementById('schedNote').value.trim(),
+      mapQuery: document.getElementById('schedMap').value.trim(),
       budget: optMoney(document.getElementById('schedBudget').value),
       category: document.getElementById('schedCategory').value,
       actual: appData.schedules.find(s => s.id === id)?.actual ?? null,
@@ -1567,6 +1661,13 @@
     filterDay.value = currentFilterVal || 'ALL';
     if (filterDay.value !== (currentFilterVal || 'ALL')) filterDay.value = 'ALL';
 
+    const filterPayer = document.getElementById('filterPayer');
+    const payerVal = filterPayer.value;
+    filterPayer.innerHTML = `<option value="ALL">全部付款人</option>` +
+      getTravelers().map(t => `<option value="${escapeHTML(t.id)}">${escapeHTML(t.name)}付款</option>`).join('');
+    filterPayer.value = payerVal || 'ALL';
+    if (filterPayer.value !== (payerVal || 'ALL')) filterPayer.value = 'ALL';
+
     renderExpenses();
   }
 
@@ -1587,17 +1688,14 @@
       return;
     }
 
-    const splitLabelMap = {
-      'SHARED': { text: '共同平摊', cls: 'tag-split' },
-      'ME_ONLY': { text: '仅我个人', cls: 'tag-me' },
-      'WIFE_ONLY': { text: '仅老婆个人', cls: 'tag-wife' }
-    };
-
     listEl.innerHTML = filtered.map(e => {
       const myrVal = expMYR(e);
       const dayInfo = getDayInfo(e.day);
-      const payerCls = e.payer === '我' ? 'tag-me' : 'tag-wife';
-      const splitMeta = splitLabelMap[e.split] || splitLabelMap['SHARED'];
+      const total = getTravelers().length;
+      const shareIds = (e.shareWith || []).filter(id => personIndex(id) > -1);
+      const splitText = shareIds.length === total ? `全员平摊（${total}人）`
+        : shareIds.length === 1 ? `仅${personName(shareIds[0])}个人`
+        : `${shareIds.length}人分摊：${shareIds.map(personName).join('、')}`;
       const origLine = e.currency === 'CNY'
         ? `原币 CNY ${fmt(e.amount)} @ ${toPosNum(e.rate, currentRate()).toFixed(4)}`
         : '主币种直付';
@@ -1610,8 +1708,8 @@
               ${escapeHTML(dayInfo.full)} · ${escapeHTML(e.time)}
             </div>
             <div>
-              <span class="tag ${payerCls}">${escapeHTML(e.payer)}付款</span>
-              <span class="tag ${splitMeta.cls}">${splitMeta.text}</span>
+              ${personTag(e.payer, '付款')}
+              <span class="tag tag-split">${escapeHTML(splitText)}</span>
               <span class="tag">💳 ${escapeHTML(e.method)}</span>
               ${appData.schedules.filter(s => s.id === e.scheduleId).map(s => `<span class="tag">📍 ${escapeHTML(s.place)}</span>`).join('')}
             </div>
@@ -1627,6 +1725,23 @@
         </div>
       `;
     }).join('');
+  }
+
+  function fillExpensePeople(payerId, shareIds) {
+    const ts = getTravelers();
+    const sel = document.getElementById('expPayer');
+    sel.innerHTML = ts.map(t => `<option value="${escapeHTML(t.id)}">${escapeHTML(t.name)}</option>`).join('');
+    sel.value = ts.some(t => t.id === payerId) ? payerId : ts[0].id;
+    const chosen = new Set(shareIds || []);
+    document.getElementById('expShareBox').innerHTML = ts.map(t => `
+      <label class="share-chip">
+        <input type="checkbox" value="${escapeHTML(t.id)}" ${chosen.has(t.id) ? 'checked' : ''}>
+        ${escapeHTML(t.name)}
+      </label>`).join('');
+  }
+
+  function setAllShare(on) {
+    document.querySelectorAll('#expShareBox input').forEach(c => { c.checked = on; });
   }
 
   function openExpenseModal(id = null, scheduleId = null) {
@@ -1648,8 +1763,7 @@
       document.getElementById('expCurrency').value = item.currency;
       document.getElementById('expAmount').value = item.amount;
       document.getElementById('expRate').value = item.currency === 'CNY' ? toPosNum(item.rate, currentRate()) : '';
-      document.getElementById('expPayer').value = item.payer;
-      document.getElementById('expSplit').value = item.split;
+      fillExpensePeople(item.payer, item.shareWith);
       document.getElementById('expTitle').value = item.title;
       fillExpenseSchedules(item.scheduleId);
     } else {
@@ -1665,8 +1779,7 @@
       document.getElementById('expCurrency').value = 'MYR';
       document.getElementById('expAmount').value = '';
       document.getElementById('expRate').value = '';
-      document.getElementById('expPayer').value = '我';
-      document.getElementById('expSplit').value = 'SHARED';
+      fillExpensePeople(getTravelers()[0].id, getTravelers().map(t => t.id));
       document.getElementById('expTitle').value = '';
       const plan = appData.schedules.find(s => s.id === scheduleId);
       if (plan) {
@@ -1722,6 +1835,11 @@
       alert('请输入大于 0 的消费金额');
       return;
     }
+    const shareWith = [...document.querySelectorAll('#expShareBox input:checked')].map(c => c.value);
+    if (shareWith.length === 0) {
+      alert('请至少选择一位分摊成员');
+      return;
+    }
     const payload = {
       id: id || uid('e_'),
       day: Number(document.getElementById('expDay').value),
@@ -1731,7 +1849,7 @@
       currency,
       amount,
       payer: document.getElementById('expPayer').value,
-      split: document.getElementById('expSplit').value,
+      shareWith,
       title: document.getElementById('expTitle').value.trim(),
       updatedAt: Date.now()
     };
@@ -1791,26 +1909,19 @@
     const rate = currentRate();
     document.getElementById('settleRateDisplay').textContent = rate.toFixed(4);
 
-    let mePaid = 0;
-    let wifePaid = 0;
-    let meShare = 0;
-    let wifeShare = 0;
+    const people = getTravelers();
+    const paid = Object.create(null);
+    const share = Object.create(null);
+    people.forEach(t => { paid[t.id] = 0; share[t.id] = 0; });
 
     const methodMap = {};
 
     appData.expenses.forEach(e => {
       const myr = expMYR(e);
-      if (e.payer === '我') mePaid += myr;
-      else wifePaid += myr;
+      if (e.payer in paid) paid[e.payer] += myr;
 
-      if (e.split === 'SHARED') {
-        meShare += myr / 2;
-        wifeShare += myr / 2;
-      } else if (e.split === 'ME_ONLY') {
-        meShare += myr;
-      } else if (e.split === 'WIFE_ONLY') {
-        wifeShare += myr;
-      }
+      const ids = (e.shareWith || []).filter(id => id in share);
+      ids.forEach(id => { share[id] += myr / ids.length; });
 
       if (!methodMap[e.method]) methodMap[e.method] = { myrTotal: 0, origCny: 0, origMyr: 0 };
       methodMap[e.method].myrTotal += myr;
@@ -1818,24 +1929,51 @@
       else methodMap[e.method].origMyr += parseFloat(e.amount);
     });
 
-    document.getElementById('mePaidTotal').textContent = `MYR ${fmt(mePaid)}`;
-    document.getElementById('meShareTotal').textContent = `应承担消费：MYR ${fmt(meShare)} (≈ CNY ${fmt(meShare / rate)})`;
+    // 每位成员的卡片
+    const net = Object.create(null);
+    document.getElementById('personStats').innerHTML = people.map(t => {
+      const n = Math.round((paid[t.id] - share[t.id]) * 100) / 100;
+      net[t.id] = n;
+      const c = personColor(t.id);
+      const balText = n > 0.005 ? `应收回 MYR ${fmt(n)}` : n < -0.005 ? `应支付 MYR ${fmt(-n)}` : '已结清';
+      const balColor = n > 0.005 ? '#047857' : n < -0.005 ? '#b91c1c' : 'var(--text-muted)';
+      return `
+        <div class="stat-box">
+          <div class="stat-label"><span style="color:${c[1]};">●</span> ${escapeHTML(t.name)} 实际付款总额</div>
+          <div class="stat-value">MYR ${fmt(paid[t.id])}</div>
+          <div class="stat-sub">应承担消费：MYR ${fmt(share[t.id])} (≈ CNY ${fmt(share[t.id] / rate)})</div>
+          <div class="stat-sub" style="font-weight:700; color:${balColor};">${balText}</div>
+        </div>`;
+    }).join('');
 
-    document.getElementById('wifePaidTotal').textContent = `MYR ${fmt(wifePaid)}`;
-    document.getElementById('wifeShareTotal').textContent = `应承担消费：MYR ${fmt(wifeShare)} (≈ CNY ${fmt(wifeShare / rate)})`;
+    // 最少转账笔数：最大的欠款人先还给最大的债权人
+    const debtors = [], creditors = [];
+    people.forEach(t => {
+      if (net[t.id] > 0.005) creditors.push({ id: t.id, amt: net[t.id] });
+      else if (net[t.id] < -0.005) debtors.push({ id: t.id, amt: -net[t.id] });
+    });
+    debtors.sort((a, b) => b.amt - a.amt);
+    creditors.sort((a, b) => b.amt - a.amt);
+    const transfers = [];
+    let di = 0, ci = 0;
+    while (di < debtors.length && ci < creditors.length) {
+      const x = Math.min(debtors[di].amt, creditors[ci].amt);
+      if (x > 0.005) transfers.push({ from: debtors[di].id, to: creditors[ci].id, amt: x });
+      debtors[di].amt -= x;
+      creditors[ci].amt -= x;
+      if (debtors[di].amt < 0.005) di++;
+      if (creditors[ci].amt < 0.005) ci++;
+    }
 
     const conclusionEl = document.getElementById('settlementConclusion');
-    const diff = mePaid - meShare; // Positive means Me overpaid, Wife owes Me
-
     if (appData.expenses.length === 0) {
       conclusionEl.textContent = '暂无消费记录，当前无需结算。';
-    } else if (Math.abs(diff) < 0.01) {
-      conclusionEl.textContent = '🎉 双方实付金额与各自应承担份额完全一致，无需补差价！';
-    } else if (diff > 0) {
-      conclusionEl.innerHTML = `✅ 最终结算：<strong>老婆</strong> 需向 <strong>我</strong> 转账结算 <strong>MYR ${fmt(diff)}</strong>（约合 <strong>CNY ${fmt(diff / rate)}</strong>）`;
+    } else if (transfers.length === 0) {
+      conclusionEl.textContent = '🎉 每个人的实付金额与应承担份额完全一致，无需补差价！';
     } else {
-      const owe = Math.abs(diff);
-      conclusionEl.innerHTML = `✅ 最终结算：<strong>我</strong> 需向 <strong>老婆</strong> 转账结算 <strong>MYR ${fmt(owe)}</strong>（约合 <strong>CNY ${fmt(owe / rate)}</strong>）`;
+      conclusionEl.innerHTML = `✅ 最终结算（共 ${transfers.length} 笔转账）` + transfers.map(t =>
+        `<div style="margin-top:6px;">• <strong>${escapeHTML(personName(t.from))}</strong> 向 <strong>${escapeHTML(personName(t.to))}</strong> 转账 <strong>MYR ${fmt(t.amt)}</strong>（约合 <strong>CNY ${fmt(t.amt / rate)}</strong>）</div>`
+      ).join('');
     }
 
     const breakdownEl = document.getElementById('paymentMethodBreakdown');
@@ -1937,9 +2075,62 @@
     document.getElementById('setStartDate').value = appData.settings.startDate;
     document.getElementById('setTotalDays').value = appData.settings.totalDays;
     document.getElementById('setExchangeRate').value = appData.settings.cnyToMyr;
+    renderTravelers();
     let hasCorrupt = false;
     try { hasCorrupt = !!localStorage.getItem(CORRUPT_KEY); } catch (e) {}
     document.getElementById('exportCorruptBtn').style.display = hasCorrupt ? 'inline-flex' : 'none';
+  }
+
+  // ==================== 出行成员管理 ====================
+  function renderTravelers() {
+    const ts = getTravelers();
+    document.getElementById('travelerList').innerHTML = ts.map((t, i) => `
+      <div style="display:flex; gap:8px; align-items:center; margin-bottom:8px;">
+        <span style="width:12px; height:12px; border-radius:50%; flex-shrink:0; background:${PERSON_COLORS[i % PERSON_COLORS.length][1]};"></span>
+        <input type="text" class="form-control" maxlength="20" value="${escapeHTML(t.name)}"
+               aria-label="成员 ${i + 1} 的名字" onchange="renameTraveler('${escapeHTML(t.id)}', this)">
+        <button class="btn btn-danger btn-sm" onclick="removeTraveler('${escapeHTML(t.id)}')" ${ts.length <= 2 ? 'disabled' : ''}>删除</button>
+      </div>`).join('') +
+      `<div style="font-size:0.78rem; color:var(--text-muted);">当前 ${ts.length} 人出行（可设置 2–${MAX_TRAVELERS} 人）</div>`;
+  }
+
+  function addTraveler() {
+    const ts = getTravelers();
+    if (ts.length >= MAX_TRAVELERS) { alert(`最多支持 ${MAX_TRAVELERS} 位成员`); return; }
+    let n = ts.length + 1;
+    while (ts.some(t => t.name === `成员${n}`)) n++;
+    ts.push({ id: uid('p_'), name: `成员${n}` });
+    persistData();
+    renderAll();
+  }
+
+  function renameTraveler(id, input) {
+    const t = getTravelers().find(x => x.id === id);
+    if (!t) return;
+    const name = input.value.trim().slice(0, 20);
+    if (!name) { alert('名字不能为空'); input.value = t.name; return; }
+    if (getTravelers().some(x => x.id !== id && x.name === name)) {
+      alert('已经有同名的成员了，请换一个名字（例如加上姓氏或序号）');
+      input.value = t.name;
+      return;
+    }
+    t.name = name;
+    persistData();
+    renderAll();
+  }
+
+  function removeTraveler(id) {
+    const ts = getTravelers();
+    if (ts.length <= 2) { alert('至少需要 2 位成员'); return; }
+    const used = appData.expenses.filter(e => e.payer === id || (e.shareWith || []).includes(id)).length;
+    if (used > 0) {
+      alert(`「${personName(id)}」已涉及 ${used} 笔账单（付款或分摊），不能直接删除。\n请先修改或删除这些账单；只是想换名字的话，直接改名即可。`);
+      return;
+    }
+    if (!confirm(`确定删除成员「${personName(id)}」吗？`)) return;
+    appData.settings.travelers = ts.filter(t => t.id !== id);
+    persistData();
+    renderAll();
   }
 
   function saveTripSettings() {
@@ -1965,7 +2156,8 @@
       tripName: name,
       startDate: start,
       totalDays: days,
-      cnyToMyr: rate
+      cnyToMyr: rate,
+      travelers: appData.settings.travelers
     };
     persistData();
     renderAll();
@@ -2060,6 +2252,9 @@
 
           appData.schedules = ms.list;
           appData.expenses = me.list;
+          next.settings.travelers.forEach(t => {
+            if (!appData.settings.travelers.some(x => x.id === t.id)) appData.settings.travelers.push(t);
+          });
           appData.checklist = mc.list;
           appData.dayBudgets = { ...next.dayBudgets, ...appData.dayBudgets };
           msg = `合并完成！\n新增：行程 ${ms.added}、支出 ${me.added}、清单 ${mc.added}\n更新：行程 ${ms.updated}、支出 ${me.updated}、清单 ${mc.updated}\n\n` +
@@ -2116,7 +2311,8 @@
         tripName: '我的新旅行',
         startDate: new Date().toISOString().slice(0, 10),
         totalDays: 5,
-        cnyToMyr: 0.6200
+        cnyToMyr: 0.6200,
+        travelers: clone(appData.settings.travelers)
       },
       budgets: { '餐饮': 1000, '交通': 1000, '住宿': 1500, '门票': 500, '购物': 1000, '其他': 500 },
       dayBudgets: {},
@@ -2247,19 +2443,29 @@ const Trips = (() => {
     open(id);
     document.querySelector('[data-tab="settings"]').click();   // 接着设置出发日期和天数
   });
-  delBtn.onclick = () => ask('删除旅行', `确定删除「${appData.settings.tripName}」的全部行程、账单和清单吗？登录同步时云端也会删除。`, () => {
-    delete lib.trips[lib.current];
-    lib.current = Object.keys(lib.trips)[0];
+  function removeTrip(id) {
+    delete lib.trips[id];
+    if (!Object.keys(lib.trips).length) lib.trips.main = normalizeData(clone(DEFAULT_DATA));
+    if (!lib.trips[lib.current]) lib.current = Object.keys(lib.trips)[0];
     appData = lib.trips[lib.current];
     open(lib.current);
-  });
+  }
+  delBtn.onclick = () => ask('删除旅行', `确定删除「${appData.settings.tripName}」吗？\n登录云同步时：旅行创建人删除，会同时删除云端数据并移除所有成员；普通成员删除，只是退出这个旅行，其他人不受影响。`, () => removeTrip(lib.current));
 
   save();
   refresh();
   return {
     all() { lib.trips[lib.current] = appData; return lib.trips; },
+    currentId() { return lib.current; },
+    remove: removeTrip,
+    rename(oldId, newId) {
+      if (!lib.trips[oldId] || lib.trips[newId]) return;
+      lib.trips[newId] = lib.trips[oldId];
+      delete lib.trips[oldId];
+      if (lib.current === oldId) lib.current = newId;
+    },
     replace(trips) {
-      if (!Object.keys(trips).length) return;
+      if (!Object.keys(trips).length) trips = { main: normalizeData(clone(DEFAULT_DATA)) };
       lib.trips = trips;
       if (!trips[lib.current]) { lib.current = Object.keys(trips)[0]; selectedDay = 1; }
       appData = trips[lib.current];
@@ -2276,17 +2482,20 @@ const SUPABASE_KEY = '';   // publishable 或 anon key
   const CFG_KEY = 'tripledger_cloud';   // 只存在本机
   let cfg = {};
   try { cfg = JSON.parse(localStorage.getItem(CFG_KEY)) || {}; } catch (e) {}
+  if (cfg.password) {   // 旧版会明文保存密码：清掉
+    delete cfg.password;
+    try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch (e) {}
+  }
   const url = cfg.url || SUPABASE_URL, key = cfg.key || SUPABASE_KEY;
   const enabled = cfg.on ?? !!(url && key);
   const LISTS = ['schedules', 'expenses', 'checklist'];
-  const BASE_KEY = 'tripledger_sync_base:' + url;   // 上次同步时的内容
-  const BACKUP_KEY = 'tripledger_presync_backup';
+    const BACKUP_KEY = 'tripledger_presync_backup';
   // 云同步面板放在「设置」页
   const card = document.createElement('div');
   card.className = 'card';
   const input = (id, label, type, extra = '') => `<div class="form-group"><label class="form-label" for="${id}">${label}</label><input type="${type}" id="${id}" class="form-control" ${extra}></div>`;
   card.innerHTML = `<div class="card-title">☁️ 云同步（Supabase）</div>
-    <p style="margin:6px 0 10px;font-size:.8rem;color:var(--text-muted);">连接信息只保存在本设备。两台设备要填同一个项目。</p>
+    <p style="margin:6px 0 10px;font-size:.8rem;color:var(--text-muted);">连接信息只保存在本设备。请用管理员发给你的邮箱和密码登录；每个人用自己的账号，只能看到自己所在的旅行。</p>
     <div class="grid-2">
       <div class="form-group"><label class="form-label" for="cloudOn">云同步</label>
         <select id="cloudOn" class="form-control"><option value="0">关闭（本地模式）</option><option value="1">开启</option></select></div>
@@ -2294,13 +2503,12 @@ const SUPABASE_KEY = '';   // publishable 或 anon key
     </div>
     ${input('cloudUrl', 'Project URL', 'url', 'placeholder="https://xxxx.supabase.co"')}
     ${input('cloudKey', 'Publishable (anon) key', 'password', 'autocomplete="off"')}
-    ${input('cloudEmail', '登录邮箱（Email）', 'email', 'autocomplete="username" placeholder="your@email.com"')}
-    ${input('cloudPassword', '同步密码', 'password', 'autocomplete="current-password"')}
-    <p style="margin-bottom:10px;font-size:.76rem;color:var(--text-muted);">只能填 publishable / anon key。两台设备请用同一个邮箱。密码会<strong>以明文保存在本浏览器</strong>，请勿在共用设备上使用。</p>
+    <p style="margin-bottom:10px;font-size:.76rem;color:var(--text-muted);">只能填 publishable / anon key。账号和密码在登录页输入，<strong>密码不会保存在本设备</strong>；登录状态保留在本浏览器，用完可点「退出登录」。</p>
     <div style="display:flex;flex-wrap:wrap;gap:8px;">
       <button type="button" class="btn btn-primary" data-act="save">保存并刷新</button>
       <button type="button" class="btn btn-outline" data-act="test">测试连接</button>
-      <button type="button" class="btn btn-outline" data-act="show">显示 key 和密码</button>
+      <button type="button" class="btn btn-outline" data-act="show">显示 key</button>
+      <button type="button" class="btn btn-outline" data-act="logout">退出登录</button>
       <button type="button" class="btn btn-danger" data-act="reset">恢复默认</button>
     </div>`;
   document.getElementById('tab-settings').prepend(card);
@@ -2309,8 +2517,6 @@ const SUPABASE_KEY = '';   // publishable 或 anon key
   $('cloudOn').value = enabled ? '1' : '0';
   $('cloudUrl').value = url;
   $('cloudKey').value = key;
-  $('cloudPassword').value = cfg.password || '';
-  $('cloudEmail').value = cfg.email || '';
 
   const isSecret = k => {
     if (k.startsWith('sb_secret_')) return true;
@@ -2319,9 +2525,7 @@ const SUPABASE_KEY = '';   // publishable 或 anon key
   const form = () => ({
     on: $('cloudOn').value === '1',
     url: $('cloudUrl').value.trim().replace(/\/+$/, ''),
-    key: $('cloudKey').value.trim(),
-    email: $('cloudEmail').value.trim(),
-    password: $('cloudPassword').value
+    key: $('cloudKey').value.trim()
   });
   let db = null;
   const actions = {
@@ -2330,8 +2534,8 @@ const SUPABASE_KEY = '';   // publishable 或 anon key
       if (isSecret(next.key)) return alert('这是 secret / service_role key，不能用在网页里。');
       if (next.on && !(/^https:\/\//.test(next.url) && next.key)) return alert('开启云同步需要填写 https 开头的 Project URL 和 key。');
       // 关闭同步、换项目或换账号时先退出
-      if (db && (!next.on || next.url !== url || next.key !== key || next.email !== (cfg.email || ''))) await db.auth.signOut({ scope: 'local' });
-      localStorage.setItem(CFG_KEY, JSON.stringify(next));
+      if (db && (!next.on || next.url !== url || next.key !== key)) await db.auth.signOut({ scope: 'local' });
+      localStorage.setItem(CFG_KEY, JSON.stringify({ email: cfg.email || '', ...next }));
       location.reload();
     },
     async test() {
@@ -2345,8 +2549,14 @@ const SUPABASE_KEY = '';   // publishable 或 anon key
     },
     show() {
       const reveal = $('cloudKey').type === 'password';
-      $('cloudKey').type = $('cloudPassword').type = reveal ? 'text' : 'password';
-      card.querySelector('[data-act=show]').textContent = reveal ? '隐藏 key 和密码' : '显示 key 和密码';
+      $('cloudKey').type = reveal ? 'text' : 'password';
+      card.querySelector('[data-act=show]').textContent = reveal ? '隐藏 key' : '显示 key';
+    },
+    async logout() {
+      if (!db) return alert('云同步未开启');
+      if (!confirm('确定退出登录吗？')) return;
+      await db.auth.signOut({ scope: 'local' });
+      showGate();
     },
     async reset() {
       if (!confirm('确定清除本机保存的连接信息和密码吗？旅行数据不受影响。')) return;
@@ -2386,35 +2596,48 @@ const SUPABASE_KEY = '';   // publishable 或 anon key
     return normalizeData(d);
   }
 
-  // 第一个旅行沿用旧的 kind，其他旅行在 kind 前加 "旅行ID:"
-  function flattenTrips(trips) {
+  // 三方合并：本地 / 云端 / 上次同步时的内容，按记录合并
+  function mergeFlat(local, remote, base) {
     const out = {};
-    for (const [id, trip] of Object.entries(trips)) {
-      const prefix = id === 'main' ? '' : id + ':';
-      for (const [key, val] of Object.entries(flatten(trip))) out[prefix + key] = val;
+    for (const key of new Set([...Object.keys(local), ...Object.keys(remote), ...Object.keys(base)])) {
+      const l = local[key], r = remote[key], ls = canon(l), rs = canon(r);
+      let win = l;
+      if (ls !== rs) {
+        if (ls === base[key]) win = r;
+        else if (rs !== base[key]) {   // 两边都改过：updatedAt 新的赢
+          if (l === undefined || (r && (r.updatedAt || 0) > (l.updatedAt || 0))) win = r;
+        }
+      }
+      if (win !== undefined) out[key] = win;
     }
     return out;
   }
 
-  function unflattenTrips(map) {
-    const groups = {};
-    for (const [key, val] of Object.entries(map)) {
-      const colon = key.indexOf(':'), slash = key.indexOf('/');
-      const scoped = colon > -1 && colon < slash;
-      const id = scoped ? key.slice(0, colon) : 'main';
-      (groups[id] ||= {})[scoped ? key.slice(colon + 1) : key] = val;
-    }
-    // 没有 settings 的是已删除旅行的残留记录
-    return Object.fromEntries(Object.entries(groups)
-      .filter(([, g]) => g['settings/main']).map(([id, g]) => [id, unflatten(g)]));
-  }
+  // ---- 账号：不含 @ 的 ID 自动补上这个域名（Supabase 的账号必须是邮箱格式，这个域名不会收发邮件）----
+  const LOGIN_DOMAIN = 'trip.local';
+  const normLogin = v => { v = String(v || '').trim().toLowerCase(); return v.includes('@') ? v : v + '@' + LOGIN_DOMAIN; };
+  const shortLogin = e => String(e || '').endsWith('@' + LOGIN_DOMAIN) ? e.slice(0, -(LOGIN_DOMAIN.length + 1)) : String(e || '');
 
-  // 整本账存成一行，revision 用来防止两台设备互相覆盖
+  const BASE2 = 'tripledger_sync_base2:' + url;          // 每个旅行上次同步的内容
+  const OWNER_KEY = 'tripledger_local_owner:' + url;     // 本机旅行列表属于哪个账号
+  const PRISTINE = canon(normalizeData(clone(DEFAULT_DATA)));
+  const isPristine = t => canon(t) === PRISTINE;         // 没改过的示例旅行不上传
+  const nameOf = flat => ((flat['settings/main'] || {}).tripName || '未命名旅行').slice(0, 60);
+
+  let me = null;
+  let cloudMeta = {};      // 旅行ID → { owner }
+  const memCache = {};     // 旅行ID → { at, list, error }
+
+  // 每个旅行一行，由数据库的成员名单和 RLS 决定谁能读写
   let channel = null;
   function listen() {
     if (channel || !db.channel) return;
     channel = db.channel('tripledger')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'tripledger_data' }, () => schedule(500))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'trips' }, () => schedule(500))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'trip_members' }, () => {
+        Object.keys(memCache).forEach(k => delete memCache[k]);
+        schedule(500);
+      })
       .subscribe();
   }
 
@@ -2429,56 +2652,119 @@ const SUPABASE_KEY = '';   // publishable 或 anon key
     try {
       status('同步中…');
       listen();
-      const uid_ = session.user.id;
-      const row = await db.from('tripledger_data').select('data,revision').eq('user_id', uid_).maybeSingle();
-      if (row.error) throw row.error;
-      const remote = row.data?.data || {};
-      const baseKey = BASE_KEY + ':' + uid_;
+      me = session.user.id;
+      const res = await db.from('trips').select('id,owner_id,data,revision');   // RLS：只会返回你有权限的旅行
+      if (res.error) throw res.error;
+      const rows = new Map(res.data.map(r => [r.id, r]));
+      const notes = [];
+      let localChanged = false;
+      const baseKey = BASE2 + ':' + me;
+
+      // 同一台设备换了账号：旧账号的本机数据先备份并清掉，绝不能上传到新账号
+      const lastOwner = localStorage.getItem(OWNER_KEY);
+      if (lastOwner && lastOwner !== me) {
+        localStorage.setItem(BACKUP_KEY + ':' + lastOwner, JSON.stringify(Trips.all()));
+        localStorage.removeItem(baseKey);
+        Trips.replace({});
+        localChanged = true;
+        notes.push('这台设备上次登录的是另一个账号。本机旧数据已备份在浏览器中，现在只显示当前账号有权限的旅行。');
+      }
+      localStorage.setItem(OWNER_KEY, me);
+
       let base = JSON.parse(localStorage.getItem(baseKey) || 'null');
-      const local = flattenTrips(Trips.all());
-      const cloudEmpty = !Object.keys(remote).length;
-      if (cloudEmpty) base = {};
-      const firstJoin = !base;
-      if (firstJoin) {
+      if (!base) {
         localStorage.setItem(BACKUP_KEY, JSON.stringify(Trips.all()));
         base = {};
       }
 
-      const merged = {};
-      let changed = !row.data;
-      for (const key of new Set([...Object.keys(local), ...Object.keys(remote), ...Object.keys(base)])) {
-        const l = local[key], r = remote[key], ls = canon(l), rs = canon(r);
-        let win = l;
-        if (firstJoin) win = r;   // 首次加入已有账本：以云端为准
-        else if (ls !== rs) {
-          if (ls === base[key]) win = r;
-          else if (rs !== base[key]) {   // 两边都改过
-            if (l === undefined || (r && (r.updatedAt || 0) > (l.updatedAt || 0))) win = r;
+      const local = Trips.all();
+      const merged = {};        // 同步后保留的旅行 → 扁平记录
+      const synced = {};        // 要写进 base 的旅行
+      const keepBase = new Set();
+      const pristineOnly = {};  // 没改过的示例旅行
+      const meta = {};
+      const ids = [...new Set([...Object.keys(local), ...rows.keys()])];
+
+      for (const id of ids) {
+        const l = local[id], r = rows.get(id), b = base[id];
+        if (l && r) {
+          meta[id] = { owner: r.owner_id };
+          const lf = flatten(l), rd = r.data || {}, m = mergeFlat(lf, rd, b || {});
+          merged[id] = m;
+          if (canon(m) !== canon(lf)) localChanged = true;
+          if (canon(m) !== canon(rd)) {
+            const w = await db.from('trips')
+              .update({ name: nameOf(m), data: m, revision: r.revision + 1, updated_at: new Date().toISOString() })
+              .eq('id', id).eq('revision', r.revision).select('revision');
+            if (w.error) throw w.error;
+            if (!w.data.length) { again = true; keepBase.add(id); continue; }   // 别的设备刚写入，重新合并
+          }
+          synced[id] = m;
+        } else if (r) {
+          if (b) {   // 本机删除了这个旅行：创建人删除云端，其他成员只是退出
+            const d = r.owner_id === me
+              ? await db.from('trips').delete().eq('id', id)
+              : await db.rpc('leave_trip', { p_trip: id });
+            if (d.error) throw d.error;
+          } else {   // 新加入的旅行
+            meta[id] = { owner: r.owner_id };
+            merged[id] = synced[id] = r.data || {};
+            localChanged = true;
+          }
+        } else if (l) {
+          if (b) {   // 云端没有了：创建人删除了旅行，或你被移出
+            notes.push(`旅行「${l.settings.tripName}」已被创建人删除，或你已被移出该旅行，已从本机移除。`);
+            localChanged = true;
+          } else if (isPristine(l)) {
+            pristineOnly[id] = l;
+          } else {   // 本机新建的旅行：上传，你就是创建人
+            let tid = id;
+            if (id === 'main') { tid = uid('t_'); Trips.rename(id, tid); localChanged = true; }   // 旧版固定 ID，换成全局唯一的
+            const lf = flatten(l);
+            const w = await db.from('trips').insert({ id: tid, name: nameOf(lf), owner_id: me, data: lf, revision: 1 }).select('revision');
+            if (w.error) {
+              if (w.error.code === '23505') {   // 编号与别人的旅行冲突：改编号，下一轮再传
+                Trips.rename(tid, uid('t_'));
+                notes.push(`旅行「${l.settings.tripName}」的编号与云端冲突，已另存为你自己的新旅行。如要加入原来的旅行，请让创建人把你的账号加进去。`);
+                localChanged = true;
+                again = true;
+                continue;
+              }
+              throw w.error;
+            }
+            meta[tid] = { owner: me };
+            merged[tid] = synced[tid] = lf;
           }
         }
-        if (win !== undefined) merged[key] = win;
-        if (canon(win) !== rs) changed = true;
       }
+      cloudMeta = meta;
 
-      if (canon(merged) !== canon(local)) {
-        Trips.replace(unflattenTrips(merged));
+      // 组装本机旅行列表
+      const live = Trips.all();
+      const final = {};
+      for (const [id, m] of Object.entries(merged)) {
+        const cur = live[id];
+        final[id] = cur && canon(flatten(cur)) === canon(m) ? cur : unflatten(m);
+      }
+      if (Object.keys(final).length) { if (Object.keys(pristineOnly).length) localChanged = true; }
+      else Object.assign(final, pristineOnly);
+      if (localChanged || Object.keys(live).some(id => !final[id])) {
+        Trips.replace(final);
         saveLocal();
         renderAll();
       }
-      if (changed) {
-        const table = db.from('tripledger_data');
-        const res = await (row.data
-          ? table.update({ data: merged, revision: row.data.revision + 1, updated_at: new Date().toISOString() })
-              .eq('user_id', uid_).eq('revision', row.data.revision).select('revision')
-          : table.insert({ user_id: uid_, data: merged }).select('revision'));
-        if (res.error) throw res.error;
-        if (!res.data.length) { again = true; return; }   // 别的设备刚写入，重新合并
-      }
-      localStorage.setItem(baseKey, JSON.stringify(Object.fromEntries(Object.entries(merged).map(([k, v]) => [k, canon(v)]))));
-      status(`已登录 ${session.user.email || ''}，已同步 ${new Date().toLocaleTimeString()}`);
-      if (firstJoin) alert('已载入云端账本。本机原有数据已备份在浏览器中。');
+
+      const nb = {};
+      for (const [id, m] of Object.entries(synced)) nb[id] = Object.fromEntries(Object.entries(m).map(([k, v]) => [k, canon(v)]));
+      keepBase.forEach(id => { if (base[id]) nb[id] = base[id]; });
+      localStorage.setItem(baseKey, JSON.stringify(nb));
+
+      status(`已登录 ${shortLogin(session.user.email)}，已同步 ${new Date().toLocaleTimeString()}`);
+      renderMembers();
+      if (notes.length) alert(notes.join('\n\n'));
     } catch (e) {
-      status('暂时无法同步，数据已存本机');
+      const missing = e && (e.code === 'PGRST205' || e.code === '42P01');
+      status(missing ? '云端还没有建表：请先在 Supabase 运行 supabase_setup.sql' : '暂时无法同步，数据已存本机');
       console.warn(e);
     } finally {
       busy = false;
@@ -2490,21 +2776,314 @@ const SUPABASE_KEY = '';   // publishable 或 anon key
   const saveLocal = persistData;
   persistData = function () { saveLocal(); schedule(); };
 
-  let authFailed = false;
-  async function signIn() {
-    if (!cfg.email || !cfg.password) return status('未登录：请填写邮箱和密码后保存');
-    if (authFailed) return;
-    status('登录中…');
-    const { error } = await db.auth.signInWithPassword({ email: cfg.email, password: cfg.password });
-    if (!error) return schedule(0);
-    authFailed = !!error.status && error.status < 500;   // 密码错误就不反复重试
-    status('登录失败：' + error.message);
+  // ---- 此旅行的账号权限（成员名单） ----
+  const mem = document.createElement('div');
+  mem.className = 'card';
+  mem.innerHTML = `<div class="card-title">🔐 此旅行的账号权限</div>
+    <p style="margin:6px 0 10px;font-size:.8rem;color:var(--text-muted);">只有名单里的账号才能在自己的设备上看到并编辑这个旅行，不在名单里的账号完全看不到。</p>
+    <div id="memBody"></div>`;
+  card.after(mem);
+  const memBody = mem.querySelector('#memBody');
+  const muted = t => `<p style="font-size:.82rem;color:var(--text-muted);">${t}</p>`;
+  let memLast = '';
+
+  async function loadMembers(id) {
+    if (memCache[id] && memCache[id].loading) return;
+    memCache[id] = { ...(memCache[id] || {}), loading: true, at: Date.now() };
+    const r = await db.from('trip_members').select('user_id,email').eq('trip_id', id).order('email');
+    memCache[id] = r.error ? { at: Date.now(), list: [], error: r.error.message } : { at: Date.now(), list: r.data };
+    renderMembers();
   }
+
+  function renderMembers() {
+    if (!db) return;
+    let html;
+    const id = Trips.currentId(), m = cloudMeta[id];
+    if (!me) html = muted('登录云同步后，可以在这里管理谁能访问这个旅行。');
+    else if (!m) html = muted('这个旅行还没有同步到云端。同步完成后（几秒钟），这里就可以添加成员。');
+    else {
+      const c = memCache[id];
+      if (!c || (!c.loading && Date.now() - c.at > 60000)) loadMembers(id);
+      const isOwner = m.owner === me;
+      const list = (c && c.list) || [];
+      html = (c && c.error ? muted('成员名单读取失败：' + escapeHTML(c.error)) : '') +
+        (list.length ? list.map(x => `
+          <div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--border);">
+            <div style="flex:1;min-width:0;word-break:break-all;font-size:.9rem;">${escapeHTML(shortLogin(x.email) || x.user_id)}
+              ${x.user_id === m.owner ? '<span class="tag tag-split">创建人</span>' : ''}
+              ${x.user_id === me ? '<span class="tag">我</span>' : ''}</div>
+            ${isOwner && x.user_id !== m.owner ? `<button type="button" class="btn btn-danger btn-sm" data-mact="remove" data-uid="${escapeHTML(x.user_id)}">移除</button>` : ''}
+          </div>`).join('') : (c && c.loading ? muted('加载中…') : muted('暂无成员')))
+        + (isOwner ? `
+          <div style="display:flex;gap:8px;margin-top:12px;">
+            <input type="text" id="memEmail" class="form-control" style="flex:1;min-width:0;" placeholder="成员的账号 ID" autocapitalize="none" autocomplete="off" spellcheck="false">
+            <button type="button" class="btn btn-primary" data-mact="add">添加</button>
+          </div>
+          <p style="margin-top:8px;font-size:.76rem;color:var(--text-muted);">对方必须已有账号（由管理员在「用户管理」里创建并发给对方）。在这里输入对方的账号 ID 即可添加。</p>`
+          : `<p style="margin-top:10px;font-size:.78rem;color:var(--text-muted);">你是这个旅行的成员，可以查看和编辑，但只有创建人能添加或移除成员。</p>
+             <button type="button" class="btn btn-danger btn-sm" data-mact="leave" style="margin-top:6px;">退出此旅行</button>`);
+    }
+    if (html === memLast) return;
+    const typed = memBody.querySelector('#memEmail')?.value || '';
+    memBody.innerHTML = html;
+    memLast = html;
+    const box = memBody.querySelector('#memEmail');
+    if (box) box.value = typed;
+  }
+
+  memBody.addEventListener('click', async ev => {
+    const btn = ev.target.closest('[data-mact]');
+    if (!btn || !db) return;
+    const id = Trips.currentId(), act = btn.dataset.mact;
+    btn.disabled = true;
+    try {
+      let r;
+      if (act === 'add') {
+        const email = memBody.querySelector('#memEmail').value.trim();
+        if (!email) return alert('请输入成员的账号 ID');
+        r = await db.rpc('add_trip_member', { p_trip: id, p_email: normLogin(email) });
+        if (!r.error) memBody.querySelector('#memEmail').value = '';
+      } else if (act === 'remove') {
+        if (!confirm('确定移除这位成员吗？移除后对方将立刻看不到这个旅行。')) return;
+        r = await db.rpc('remove_trip_member', { p_trip: id, p_user: btn.dataset.uid });
+      } else if (act === 'leave') {
+        if (!confirm('确定退出这个旅行吗？退出后你将看不到它，除非创建人再次添加你。')) return;
+        r = await db.rpc('leave_trip', { p_trip: id });
+        if (!r.error) { delete memCache[id]; Trips.remove(id); return; }
+      }
+      if (r && r.error) return alert(r.error.message);
+      delete memCache[id];
+    } finally {
+      btn.disabled = false;
+      renderMembers();
+    }
+  });
+
+  const renderBase = renderAll;
+  renderAll = function () { renderBase(); renderMembers(); };
+
+  // ==================== 登录页 ====================
+  const gate = document.createElement('div');
+  gate.style.cssText = 'position:fixed;inset:0;z-index:9999;background:var(--bg);display:none;align-items:center;justify-content:center;padding:16px;overflow:auto;';
+  gate.innerHTML = `<form class="card" style="width:100%;max-width:380px;margin:0;">
+    <div class="card-title" style="font-size:1.2rem;">🧳 旅行账本</div>
+    <p style="margin:6px 0 14px;font-size:.82rem;color:var(--text-muted);">请输入管理员发给你的账号和密码。</p>
+    <div class="form-group"><label class="form-label" for="gateId">账号 ID（或邮箱）</label>
+      <input id="gateId" class="form-control" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>
+    <div class="form-group"><label class="form-label" for="gatePw">密码</label>
+      <input id="gatePw" type="password" class="form-control" autocomplete="current-password" required></div>
+    <p id="gateMsg" role="alert" style="min-height:1.3em;margin-bottom:8px;font-size:.82rem;font-weight:600;color:#b91c1c;"></p>
+    <button type="submit" class="btn btn-primary" style="width:100%;">登录</button>
+    <p style="margin-top:12px;font-size:.76rem;color:var(--text-muted);">没有账号？请联系管理员为你创建。</p>
+  </form>`;
+  document.body.append(gate);
+  const gateId = gate.querySelector('#gateId'), gatePw = gate.querySelector('#gatePw'), gateMsg = gate.querySelector('#gateMsg');
+
+  function showGate() {
+    me = null; isAdmin = false; cloudMeta = {};
+    chip.textContent = ''; outBtn.style.display = 'none';
+    adminCard.style.display = 'none';
+    status('未登录');
+    renderMembers();
+    if (gate.style.display === 'flex') return;
+    gateId.value = shortLogin(cfg.email || '');
+    gatePw.value = '';
+    gateMsg.textContent = '';
+    gate.style.display = 'flex';
+    (gateId.value ? gatePw : gateId).focus();
+  }
+  const signIn = showGate;
+
+  gate.querySelector('form').onsubmit = async ev => {
+    ev.preventDefault();
+    const btn = gate.querySelector('button[type=submit]');
+    btn.disabled = true;
+    gateMsg.style.color = 'var(--text-muted)';
+    gateMsg.textContent = '登录中…';
+    let res;
+    try { res = await db.auth.signInWithPassword({ email: normLogin(gateId.value), password: gatePw.value }); }
+    catch (e) { res = { error: { message: '网络不通，请检查网络后再试' } }; }
+    btn.disabled = false;
+    gateMsg.style.color = '#b91c1c';
+    if (res.error) {
+      gateMsg.textContent = /invalid login/i.test(res.error.message) ? '账号或密码不对，请再试一次' : '登录失败：' + res.error.message;
+      return;
+    }
+    cfg.email = normLogin(gateId.value);
+    try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch (e) {}
+    gatePw.value = '';
+    afterAuth(res.data.session);
+  };
+
+  // 顶部：当前账号 + 退出
+  const tripBar = document.querySelector('select[aria-label="选择旅行"]').parentElement;
+  const chip = document.createElement('span');
+  chip.style.cssText = 'font-size:.78rem;font-weight:600;color:var(--text-muted);max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+  const outBtn = document.createElement('button');
+  outBtn.type = 'button';
+  outBtn.className = 'btn btn-outline btn-sm';
+  outBtn.textContent = '退出';
+  outBtn.style.display = 'none';
+  outBtn.onclick = actions.logout;
+  tripBar.append(chip, outBtn);
+
+  function afterAuth(session) {
+    me = session.user.id;
+    gate.style.display = 'none';
+    chip.textContent = '👤 ' + shortLogin(session.user.email);
+    outBtn.style.display = '';
+    checkAdmin();
+    sync();
+  }
+
+  // ==================== 管理员：用户管理 ====================
+  let isAdmin = false;
+  let adminUsers = [];
+  let resetFor = null;
+  const adminCard = document.createElement('div');
+  adminCard.className = 'card';
+  adminCard.style.display = 'none';
+  adminCard.innerHTML = `<div class="card-header"><div class="card-title">👑 用户管理（仅管理员）</div>
+      <button type="button" class="btn btn-outline btn-sm" data-aact="reload">刷新</button></div>
+    <p style="margin:0 0 10px;font-size:.8rem;color:var(--text-muted);">在这里创建账号并设置密码，再把账号和密码发给对方。账号只用于登录；对方能看到哪个旅行，要在那个旅行的「账号权限」里添加。</p>
+    <div id="admList"></div>
+    <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);">
+      <div class="form-label" style="margin-bottom:6px;">新建账号</div>
+      <div class="grid-2">
+        <div class="form-group"><input id="admId" class="form-control" placeholder="账号 ID，如 xiaoming（也可填邮箱）" autocapitalize="none" autocomplete="off" spellcheck="false"></div>
+        <div class="form-group"><input id="admPw" class="form-control" placeholder="密码（至少 6 位）" autocomplete="new-password" spellcheck="false"></div>
+      </div>
+      <div class="form-group"><input id="admName" class="form-control" placeholder="显示名（可选，如：小明）" maxlength="30" autocomplete="off"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-primary" data-aact="create">创建账号</button>
+        <button type="button" class="btn btn-outline" data-aact="gen">🎲 生成密码</button>
+      </div>
+      <div id="admResult"></div>
+    </div>`;
+  mem.after(adminCard);
+  const admList = adminCard.querySelector('#admList'), admResult = adminCard.querySelector('#admResult');
+
+  async function callAdmin(body) {
+    const { data, error } = await db.functions.invoke('admin-users', { body });
+    if (error) {
+      let info = {};
+      try { info = await error.context.json(); } catch (e) {}
+      const notFound = error.context && error.context.status === 404;
+      throw Object.assign(new Error(notFound ? '还没有部署 admin-users 函数，请先按说明部署' : (info.error || error.message)), info);
+    }
+    if (data && data.error) throw Object.assign(new Error(data.error), data);
+    return data;
+  }
+
+  async function checkAdmin() {
+    isAdmin = false;
+    try {
+      const r = await db.from('app_admins').select('user_id').eq('user_id', me);
+      isAdmin = !r.error && r.data.length > 0;
+    } catch (e) {}
+    adminCard.style.display = isAdmin ? '' : 'none';
+    if (isAdmin) loadUsers();
+  }
+
+  async function loadUsers() {
+    admList.innerHTML = muted('加载中…');
+    try { adminUsers = (await callAdmin({ action: 'list' })).users; renderUsers(); }
+    catch (e) { admList.innerHTML = `<p style="font-size:.82rem;color:#b91c1c;font-weight:600;">${escapeHTML(e.message)}</p>`; }
+  }
+
+  function renderUsers() {
+    admList.innerHTML = adminUsers.map(u => {
+      const label = (u.name ? escapeHTML(u.name) + '　' : '') + `<span style="color:var(--text-muted);">${escapeHTML(shortLogin(u.email))}</span>`;
+      const last = u.last_sign_in_at ? '最近登录 ' + new Date(u.last_sign_in_at).toLocaleDateString() : '从未登录';
+      const editing = resetFor === u.id;
+      return `<div style="padding:9px 0;border-bottom:1px solid var(--border);">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <div style="flex:1;min-width:0;word-break:break-all;font-size:.9rem;font-weight:600;">${label}
+            ${u.is_admin ? '<span class="tag tag-split">管理员</span>' : ''}
+            ${u.id === me ? '<span class="tag">我</span>' : ''}
+            <div style="font-size:.74rem;font-weight:400;color:var(--text-muted);margin-top:2px;">${last}${u.owns ? ` · 创建了 ${u.owns} 个旅行` : ''}</div></div>
+          <button type="button" class="btn btn-outline btn-sm" data-aact="reset" data-uid="${escapeHTML(u.id)}">重设密码</button>
+          ${u.id === me ? '' : `<button type="button" class="btn btn-danger btn-sm" data-aact="delete" data-uid="${escapeHTML(u.id)}">删除</button>`}
+        </div>
+        ${editing ? `<div style="display:flex;gap:8px;margin-top:8px;">
+          <input class="form-control" id="admNewPw" placeholder="新密码（至少 6 位）" autocomplete="new-password" spellcheck="false" style="flex:1;min-width:0;">
+          <button type="button" class="btn btn-outline btn-sm" data-aact="gen2">🎲</button>
+          <button type="button" class="btn btn-primary btn-sm" data-aact="reset-ok" data-uid="${escapeHTML(u.id)}">确定</button></div>` : ''}
+      </div>`;
+    }).join('') || muted('还没有账号');
+  }
+
+  const randomPw = () => {
+    const chars = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789';
+    const a = new Uint32Array(10);
+    crypto.getRandomValues(a);
+    return Array.from(a, n => chars[n % chars.length]).join('');
+  };
+
+  function showCredentials(title, login, pw) {
+    const text = `账号：${login}\n密码：${pw}`;
+    admResult.innerHTML = `<div style="margin-top:10px;padding:10px 12px;border:1px solid #a7f3d0;background:#ecfdf5;border-radius:10px;">
+      <div style="font-weight:700;font-size:.85rem;color:#065f46;">${escapeHTML(title)}，请把下面的内容发给对方（离开这个页面后就看不到密码了）</div>
+      <pre style="margin:6px 0;font-size:.9rem;white-space:pre-wrap;user-select:all;">${escapeHTML(text)}</pre>
+      <button type="button" class="btn btn-outline btn-sm" data-aact="copy" data-text="${escapeHTML(text)}">复制</button></div>`;
+  }
+
+  adminCard.addEventListener('click', async ev => {
+    const btn = ev.target.closest('[data-aact]');
+    if (!btn || !db) return;
+    const act = btn.dataset.aact;
+    try {
+      if (act === 'reload') return loadUsers();
+      if (act === 'gen') { adminCard.querySelector('#admPw').value = randomPw(); return; }
+      if (act === 'gen2') { adminCard.querySelector('#admNewPw').value = randomPw(); return; }
+      if (act === 'copy') {
+        try { await navigator.clipboard.writeText(btn.dataset.text); btn.textContent = '已复制'; } catch (e) { btn.textContent = '请手动选中复制'; }
+        return;
+      }
+      if (act === 'reset') { resetFor = resetFor === btn.dataset.uid ? null : btn.dataset.uid; return renderUsers(); }
+      btn.disabled = true;
+      if (act === 'create') {
+        const raw = adminCard.querySelector('#admId').value.trim(), pw = adminCard.querySelector('#admPw').value;
+        if (!raw) return alert('请填写账号 ID');
+        if (!raw.includes('@') && !/^[a-z0-9._-]{2,30}$/i.test(raw)) return alert('账号 ID 只能用字母、数字、点、下划线、短横线（2–30 位）');
+        if (pw.length < 6) return alert('密码至少 6 位');
+        const email = normLogin(raw);
+        await callAdmin({ action: 'create', email, password: pw, name: adminCard.querySelector('#admName').value.trim() });
+        showCredentials('账号已创建', shortLogin(email), pw);
+        ['#admId', '#admPw', '#admName'].forEach(q => { adminCard.querySelector(q).value = ''; });
+        await loadUsers();
+      } else if (act === 'reset-ok') {
+        const pw = adminCard.querySelector('#admNewPw').value;
+        if (pw.length < 6) return alert('密码至少 6 位');
+        const u = adminUsers.find(x => x.id === btn.dataset.uid);
+        await callAdmin({ action: 'set_password', user_id: btn.dataset.uid, password: pw });
+        resetFor = null;
+        showCredentials('密码已更新', shortLogin(u ? u.email : ''), pw);
+        renderUsers();
+      } else if (act === 'delete') {
+        const u = adminUsers.find(x => x.id === btn.dataset.uid);
+        if (!confirm(`确定删除账号「${shortLogin(u ? u.email : '')}」吗？删除后对方无法再登录。`)) return;
+        try { await callAdmin({ action: 'delete', user_id: btn.dataset.uid }); }
+        catch (e) {
+          if (e.code !== 'owns_trips') throw e;
+          if (!confirm(`${e.message}。\n仍然要删除吗？这些旅行里的所有数据会一起被删除，且无法恢复。`)) return;
+          await callAdmin({ action: 'delete', user_id: btn.dataset.uid, force: true });
+        }
+        await loadUsers();
+      }
+    } catch (e) {
+      alert(e.message);
+    } finally {
+      btn.disabled = false;
+    }
+  });
 
   addEventListener('online', sync);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
   setInterval(() => { if (!document.hidden) sync(); }, 30000);
-  sync();
+  db.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT') showGate(); });
+  showGate();   // 先盖住账本内容，确认已登录后再放行
+  db.auth.getSession().then(({ data: { session } }) => { if (session) afterAuth(session); });
 })();
 </script>
 </body>
