@@ -638,11 +638,7 @@
       <h1 id="headerTripName">✈️ 跨国双人旅行计划</h1>
       <div class="trip-subtitle" id="headerTripDates">出发日期：2027-01-15 · 共 5 天</div>
     </div>
-    <div class="rate-pill" title="新记账默认使用此汇率；已记录的外币账单保持记账时的汇率不变">
-      <span id="quickRateLabel">💱 1 CNY =</span>
-      <input type="number" id="quickRateInput" step="0.0001" min="0.0001" />
-      <span>MYR</span>
-    </div>
+    <div id="ratePills" style="display:flex; flex-wrap:wrap; gap:8px;"></div>
   </div>
 </header>
 
@@ -805,10 +801,10 @@
           <input type="number" id="setTotalDays" class="form-control" min="1" max="60" />
         </div>
         <div class="form-group">
-          <span class="form-label">外汇兑换（主货币 MYR，勾选后自动获取汇率）</span>
-          <div id="fxList" style="max-height:260px; overflow-y:auto;"></div>
+          <span class="form-label">外汇兑换（主货币 MYR，可多选；点「更新汇率」获取）</span>
+          <div id="fxList" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(130px, 1fr)); gap:8px; align-items:start;"></div>
           <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:8px; font-size:.78rem;">
-            <button type="button" class="btn btn-outline btn-sm" onclick="fetchRates(true)">更新汇率</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="fetchRates()">更新汇率</button>
             <span id="fxStatus" role="status"></span>
             <a href="https://www.exchangerate-api.com" target="_blank" rel="noopener">Rates By Exchange Rate API</a>
           </div>
@@ -1319,41 +1315,43 @@
     if (code === 'CNY') appData.settings.cnyToMyr = val;
   }
 
-  // 联网获取最新汇率（每日更新）。force=false 时 12 小时内不重复请求
-  let ratesAt = 0;
-  async function fetchRates(force) {
-    const codes = appData.settings.currencies || ['CNY'];
-    if (!codes.length || (!force && Date.now() - ratesAt < 12 * 3600e3)) return;
+  function hasRate(code) { return code === 'CNY' || toPosNum(appData.settings.rates?.[code], 0) > 0; }
+
+  // 只在点「更新汇率」时联网获取；主接口失败时改用备用接口
+  async function fetchRates() {
     const note = document.getElementById('fxStatus');
+    if (!(appData.settings.currencies || ['CNY']).length) { note.textContent = '请先勾选货币'; return; }
     note.textContent = '正在获取汇率…';
-    try {
-      const data = await (await fetch('https://open.er-api.com/v6/latest/MYR')).json();
-      if (data.result !== 'success') throw new Error('bad response');
-      let changed = false;
-      (appData.settings.currencies || ['CNY']).forEach(c => {
-        const v = Number((1 / data.rates[c]).toFixed(6));
-        if (v > 0 && Number.isFinite(v) && v !== appData.settings.rates?.[c]) { setRate(c, v); changed = true; }
-      });
-      ratesAt = Date.now();
-      if (changed) {
-        appData.settings.ratesDate = new Date(data.time_last_update_unix * 1000).toISOString().slice(0, 10);
+    const sources = [
+      ['https://open.er-api.com/v6/latest/MYR', d => d.result === 'success' && { rates: d.rates, date: new Date(d.time_last_update_unix * 1000).toISOString().slice(0, 10) }],
+      ['https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/myr.json', d => d.myr && { rates: Object.fromEntries(Object.entries(d.myr).map(([k, v]) => [k.toUpperCase(), v])), date: d.date }]
+    ];
+    for (const [url, read] of sources) {
+      try {
+        const data = read(await (await fetch(url, { cache: 'no-store' })).json());
+        if (!data) continue;
+        (appData.settings.currencies || ['CNY']).forEach(c => {
+          const v = Number((1 / data.rates[c]).toFixed(6));
+          if (v > 0 && Number.isFinite(v)) setRate(c, v);
+        });
+        appData.settings.ratesDate = data.date;
         persistData();
         renderAll();
-      } else renderFx();
-    } catch (e) {
-      note.textContent = '无法获取汇率，继续使用已保存的汇率（可手动修改）';
+        return;
+      } catch (e) { console.warn(e); }
     }
+    note.textContent = '无法获取汇率。请检查网络，或直接手动填写';
   }
 
   function renderFx() {
     const on = appData.settings.currencies || ['CNY'];
     document.getElementById('fxList').innerHTML = Object.entries(FX).map(([c, name]) => `
-      <div style="display:flex; align-items:center; gap:8px; min-height:38px;">
-        <label style="flex:1; min-width:0; display:flex; gap:8px; align-items:center; font-size:.9rem;">
+      <div style="border:1px solid var(--border); border-radius:8px; padding:8px;">
+        <label style="display:flex; gap:8px; align-items:center; font-size:.85rem;">
           <input type="checkbox" ${on.includes(c) ? 'checked' : ''} onchange="toggleCurrency('${c}', this.checked)"> ${c} ${name}
         </label>
-        ${on.includes(c) ? `<input type="number" class="form-control" style="width:120px;" step="any" min="0" aria-label="1 ${c} 等于多少 MYR"
-          value="${c === 'CNY' || appData.settings.rates?.[c] ? fmtRate(currentRate(c)) : ''}" placeholder="汇率" onchange="editRate('${c}', this.value)"><span style="font-size:.78rem;">MYR</span>` : ''}
+        ${on.includes(c) ? `<input type="number" class="form-control" style="margin-top:6px;" step="any" min="0" aria-label="1 ${c} 等于多少 MYR"
+          value="${hasRate(c) ? fmtRate(currentRate(c)) : ''}" placeholder="点更新汇率" onchange="editRate('${c}', this.value)">` : ''}
       </div>`).join('');
     document.getElementById('fxStatus').textContent = appData.settings.ratesDate ? `汇率日期：${appData.settings.ratesDate}` : '';
   }
@@ -1364,7 +1362,6 @@
     appData.settings.currencies = Object.keys(FX).filter(c => on.has(c));
     persistData();
     renderAll();
-    if (checked) fetchRates(true);
   }
 
   function editRate(code, value) {
@@ -1421,26 +1418,19 @@
     });
   });
 
-  // Quick rate update（只影响之后新记的账，已有 CNY 账单保持原汇率）
-  const quickRateInput = document.getElementById('quickRateInput');
-  quickRateInput.addEventListener('change', () => {
-    const val = parseFloat(quickRateInput.value);
-    if (val > 0) {
-      setRate(subCur(), val);
-      persistData();
-      renderAll();
-    } else {
-      quickRateInput.value = fmtRate(currentRate());
-    }
-  });
-
   function renderHeader() {
     document.getElementById('headerTripName').textContent = `✈️ ${appData.settings.tripName}`;
     const d1 = getDayInfo(1).dateStr.split(' ')[0];
     const dEnd = getDayInfo(appData.settings.totalDays).dateStr.split(' ')[0];
     document.getElementById('headerTripDates').textContent = `${d1} 至 ${dEnd} · 共 ${appData.settings.totalDays} 天`;
-    quickRateInput.value = fmtRate(currentRate());
-    document.getElementById('quickRateLabel').textContent = `💱 1 ${subCur()} =`;
+    // 顶部显示每一个勾选的货币，可直接修改
+    document.getElementById('ratePills').innerHTML = (appData.settings.currencies || ['CNY']).map(c => `
+      <div class="rate-pill" title="新记账默认使用此汇率；已记录的账单保持记账时的汇率不变">
+        <span>💱 1 ${c} =</span>
+        <input type="number" step="any" min="0" aria-label="1 ${c} 等于多少 MYR"
+               value="${hasRate(c) ? fmtRate(currentRate(c)) : ''}" placeholder="未设置" onchange="editRate('${c}', this.value)">
+        <span>MYR</span>
+      </div>`).join('');
     renderFx();
   }
 
@@ -1884,7 +1874,7 @@
   // 仅在切换币种时自动带出默认汇率；输入过程中不再回填，方便清空重输
   function onExpenseCurrencyChange() {
     const cur = document.getElementById('expCurrency').value;
-    document.getElementById('expRate').value = cur === 'MYR' ? '' : fmtRate(currentRate(cur));
+    document.getElementById('expRate').value = cur === 'MYR' || !hasRate(cur) ? '' : fmtRate(currentRate(cur));
     updateConvertedPreview();
   }
 
@@ -1897,6 +1887,8 @@
 
     if (amt <= 0) {
       preview.textContent = '';
+    } else if (cur !== 'MYR' && !hasRate(cur) && !(parseFloat(document.getElementById('expRate').value) > 0)) {
+      preview.textContent = '还没有汇率：请填写本笔汇率，或到设置里点「更新汇率」';
     } else if (cur !== 'MYR') {
       const r = toPosNum(document.getElementById('expRate').value, currentRate(cur));
       preview.textContent = `按本笔汇率 (1 ${cur} = ${fmtRate(r)} MYR) 折合：MYR ${fmt(amt * r)}`;
@@ -1934,6 +1926,10 @@
     };
     const link = document.getElementById('expSchedule').value;
     if (link) payload.scheduleId = link;
+    if (currency !== 'MYR' && !hasRate(currency) && !(parseFloat(document.getElementById('expRate').value) > 0)) {
+      alert(`请先填写 ${currency} 的汇率`);
+      return;
+    }
     if (currency !== 'MYR') {
       payload.rate = toPosNum(document.getElementById('expRate').value, currentRate(currency));
     }
@@ -2473,8 +2469,6 @@
 
   // Initial Render
   renderAll();
-  fetchRates(false);
-  addEventListener('online', () => fetchRates(false));
   // 首次加载后把校验补全后的数据写回，让旧数据（如缺失的汇率字段）立即固定下来
   persistData();
   if (loadNotice) setTimeout(() => alert(loadNotice), 300);
