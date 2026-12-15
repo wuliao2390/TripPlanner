@@ -813,6 +813,17 @@
     </div>
 
     <div class="card">
+      <div class="card-header"><div class="card-title">🏷️ 消费分类</div></div>
+      <p style="font-size:0.82rem; color:var(--text-muted); margin-bottom:12px;">用于记账、行程预算和分类预算。可直接改名；删除分类后，原有记录归入「其他」。</p>
+      <div id="categoryList"></div>
+      <div style="display:flex; gap:8px; margin-top:10px;">
+        <input type="text" id="newCategory" class="form-control" style="flex:1; min-width:0;" maxlength="12" placeholder="新分类名称，例如：伴手礼" aria-label="新分类名称"
+               onkeydown="if (event.key === 'Enter') addCategory()">
+        <button type="button" class="btn btn-primary" style="white-space:nowrap;" onclick="addCategory()">添加</button>
+      </div>
+    </div>
+
+    <div class="card">
       <div class="card-header">
         <div class="card-title">👥 出行成员</div>
         <button class="btn btn-primary btn-sm" onclick="addTraveler()">+ 添加成员</button>
@@ -903,7 +914,7 @@
         </div>
         <div class="form-group">
           <label class="form-label" for="schedCategory">预算分类</label>
-          <select id="schedCategory" class="form-control"><option value="餐饮">餐饮</option><option value="交通">交通</option><option value="住宿">住宿</option><option value="门票">门票</option><option value="购物">购物</option><option value="其他">其他</option></select>
+          <select id="schedCategory" class="form-control"></select>
         </div>
       </div>
       <div class="form-group">
@@ -946,14 +957,7 @@
       <div class="grid-2">
         <div class="form-group">
           <label class="form-label" for="expCategory">消费分类</label>
-          <select id="expCategory" class="form-control" required>
-            <option value="餐饮">🍜 餐饮</option>
-            <option value="交通">🚕 交通</option>
-            <option value="住宿">🏨 住宿</option>
-            <option value="门票">🎟️ 门票</option>
-            <option value="购物">🛍️ 购物</option>
-            <option value="其他">📦 其他</option>
-          </select>
+          <select id="expCategory" class="form-control" required></select>
         </div>
         <div class="form-group">
           <label class="form-label" for="expMethod">付款方式</label>
@@ -1152,14 +1156,15 @@
     };
 
     // 预算：默认分类 + 导入的分类（只接受数值）
+    // budgets 的键就是本旅行的分类清单；「其他」固定保留并排在最后
+    const rb = (raw.budgets && typeof raw.budgets === 'object' && !Array.isArray(raw.budgets)) ? raw.budgets : {};
+    const names = Object.keys(rb).length ? Object.keys(rb) : CATEGORIES;
+    const custom = names.filter(k => k !== '其他' && !CATEGORIES.includes(k) && k.trim() && k.length <= 12 && !k.startsWith('__')).sort();
     const budgets = {};
-    CATEGORIES.forEach(c => { budgets[c] = D.budgets[c]; });
-    if (raw.budgets && typeof raw.budgets === 'object' && !Array.isArray(raw.budgets)) {
-      Object.keys(raw.budgets).forEach(k => {
-        const n = parseFloat(raw.budgets[k]);
-        if (CATEGORIES.includes(k) && Number.isFinite(n) && n >= 0) budgets[k] = n;
-      });
-    }
+    [...CATEGORIES.filter(c => c !== '其他' && names.includes(c)), ...custom, '其他'].forEach(c => {
+      const n = parseFloat(rb[c]);
+      budgets[c] = Number.isFinite(n) && n >= 0 ? n : (Object.keys(rb).length ? 0 : D.budgets[c]);
+    });
 
     const timeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -1175,7 +1180,7 @@
         note: toStr(s.note, 1000),
         mapQuery: toStr(s.mapQuery, 300),
         budget: optMoney(s.budget),
-        category: CATEGORIES.includes(s.category) ? s.category : '其他',
+        category: Object.keys(budgets).includes(s.category) ? s.category : '其他',
         actual: optMoney(s.actual),
         updatedAt: toTs(s.updatedAt)
       }));
@@ -1193,7 +1198,7 @@
           id: safeId(e.id, 'e_', usedE),
           day: Math.max(1, parseInt(e.day, 10) || 1),
           time: timeRe.test(e.time) ? e.time : '00:00',
-          category: CATEGORIES.includes(e.category) ? e.category : '其他',
+          category: Object.keys(budgets).includes(e.category) ? e.category : '其他',
           method: (toStr(e.method, 40) || '现金 (MYR)').replace('现金 (CNY)', '现金 (外币)'),   // 旧记录并入「现金 (外币)」
           currency,
           amount: parseFloat(e.amount),
@@ -1667,6 +1672,7 @@
 
   // ==================== 2. RENDER BUDGET & EXPENSES ====================
   function renderBudgetAndExpenses() {
+    renderCategories();
     const rate = currentRate();
     const totalBudgetMYR = Object.values(appData.budgets).reduce((a, b) => a + (parseFloat(b) || 0), 0);
     const totalSpentMYR = appData.expenses.reduce((sum, e) => sum + expMYR(e), 0);
@@ -1842,7 +1848,7 @@
       document.getElementById('expId').value = '';
       document.getElementById('expDay').value = selectedDay;
       document.getElementById('expTime').value = `${hh}:${mm}`;
-      document.getElementById('expCategory').value = '餐饮';
+      document.getElementById('expCategory').value = Object.keys(appData.budgets)[0];
       document.getElementById('expMethod').value = '现金 (MYR)';
       fillCurrencies('MYR');
       document.getElementById('expAmount').value = '';
@@ -1948,6 +1954,69 @@
     appData.expenses = appData.expenses.filter(e => e.id !== id);
     persistData();
     renderAll();
+  }
+
+  // ==================== 自定义消费分类 ====================
+  const CAT_ICONS = { '餐饮': '🍜', '交通': '🚗', '住宿': '🏨', '门票': '🎫', '购物': '🛍️', '其他': '📦' };
+
+  function renderCategories() {
+    const names = Object.keys(appData.budgets);
+    ['expCategory', 'schedCategory'].forEach(id => {
+      const select = document.getElementById(id), value = select.value;
+      select.innerHTML = names.map(c => `<option value="${escapeHTML(c)}">${CAT_ICONS[c] || '🏷️'} ${escapeHTML(c)}</option>`).join('');
+      select.value = names.includes(value) ? value : names[0];
+    });
+    document.getElementById('categoryList').innerHTML = names.map((c, i) => `
+      <div style="display:flex; gap:8px; align-items:center; margin-bottom:8px;">
+        <span style="width:22px; text-align:center;">${CAT_ICONS[c] || '🏷️'}</span>
+        <input type="text" class="form-control" style="flex:1; min-width:0;" maxlength="12" value="${escapeHTML(c)}" aria-label="分类名称"
+               onchange="renameCategory(${i}, this)" ${c === '其他' ? 'disabled' : ''}>
+        <button type="button" class="btn btn-danger btn-sm" style="white-space:nowrap;" onclick="removeCategory(${i})" ${c === '其他' ? 'disabled' : ''}>删除</button>
+      </div>`).join('');
+  }
+
+  function categoryError(name) {
+    if (!name || name.startsWith('__')) return '请输入分类名称';
+    if (Object.keys(appData.budgets).includes(name)) return '已经有同名的分类了';
+    return '';
+  }
+
+  // 把预算、支出和行程从旧分类搬到新分类
+  function moveCategory(from, to) {
+    const entries = Object.entries(appData.budgets);
+    if (to) appData.budgets = Object.fromEntries(entries.map(([k, v]) => [k === from ? to : k, v]));
+    else delete appData.budgets[from];
+    [...appData.expenses, ...appData.schedules].filter(x => x.category === from)
+      .forEach(x => { x.category = to || '其他'; x.updatedAt = Date.now(); });
+    persistData();
+    renderAll();
+  }
+
+  function addCategory() {
+    const input = document.getElementById('newCategory'), name = input.value.trim().slice(0, 12);
+    const error = categoryError(name);
+    if (error) { alert(error); return; }
+    const { '其他': other, ...rest } = appData.budgets;
+    appData.budgets = { ...rest, [name]: 0, '其他': other };
+    input.value = '';
+    persistData();
+    renderAll();
+  }
+
+  function renameCategory(index, input) {
+    const old = Object.keys(appData.budgets)[index], name = input.value.trim().slice(0, 12);
+    if (name === old) return;
+    const error = categoryError(name);
+    if (error) { alert(error); input.value = old; return; }
+    moveCategory(old, name);
+  }
+
+  function removeCategory(index) {
+    const name = Object.keys(appData.budgets)[index];
+    if (!name || name === '其他') return;
+    const used = [...appData.expenses, ...appData.schedules].filter(x => x.category === name).length;
+    if (!confirm(`确定删除分类「${name}」吗？${used ? used + ' 条记录会归入「其他」，' : ''}该分类的预算金额也会删除。`)) return;
+    moveCategory(name, '');
   }
 
   function openBudgetModal() {
