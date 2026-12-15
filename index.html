@@ -905,6 +905,7 @@
           <option value="🚶 步行">🚶 步行</option>
           <option value="🚌 巴士/包车">🚌 巴士/包车</option>
           <option value="📍 景点/自由活动">📍 景点/自由活动</option>
+          <option value="🚫 无">🚫 无</option>
         </select>
       </div>
       <div class="grid-2">
@@ -1548,7 +1549,7 @@
         <div class="timeline-head">
           <div>
             <span class="time-badge">${escapeHTML(item.time)}</span>
-            <span class="transport-badge">${escapeHTML(item.transport)}</span>
+            ${/^(🚫 )?无$/.test(item.transport) ? '' : `<span class="transport-badge">${escapeHTML(item.transport)}</span>`}
           </div>
           <div style="display:flex; gap:6px;">
             <button class="btn btn-outline btn-sm" onclick="openScheduleModal('${escapeHTML(item.id)}')">编辑</button>
