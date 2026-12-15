@@ -638,8 +638,8 @@
       <h1 id="headerTripName">✈️ 跨国双人旅行计划</h1>
       <div class="trip-subtitle" id="headerTripDates">出发日期：2027-01-15 · 共 5 天</div>
     </div>
-    <div class="rate-pill" title="新记账默认使用此汇率；已记录的 CNY 账单保持记账时的汇率不变">
-      <span>💱 1 CNY =</span>
+    <div class="rate-pill" title="新记账默认使用此汇率；已记录的外币账单保持记账时的汇率不变">
+      <span id="quickRateLabel">💱 1 CNY =</span>
       <input type="number" id="quickRateInput" step="0.0001" min="0.0001" />
       <span>MYR</span>
     </div>
@@ -726,6 +726,7 @@
           <option value="ALL">全部付款方式</option>
           <option value="现金 (MYR)">现金 (MYR)</option>
           <option value="现金 (CNY)">现金 (CNY)</option>
+              <option value="现金 (外币)">现金 (外币)</option>
           <option value="信用卡/Visa/Master">信用卡/Visa/Master</option>
           <option value="支付宝 / 微信支付">支付宝 / 微信支付</option>
           <option value="Touch 'n Go / 电子钱包">Touch 'n Go / 电子钱包</option>
@@ -743,7 +744,7 @@
         <div class="card-title">👥 多人消费与最终结算</div>
       </div>
       <p style="font-size:0.82rem; color:var(--text-muted); margin-bottom:12px;">
-        系统将每笔 <strong>CNY</strong> 支出按<strong>记账时保存的汇率</strong>折算为 <strong>MYR</strong>，统计每位成员的实际垫付金额与应承担份额，并给出<strong>最少笔数</strong>的转账方案。成员可在「设置与备份」里添加或改名。下方 CNY 约合金额使用当前默认汇率（<span id="settleRateDisplay">0.6200</span>）。
+        系统将每笔<strong>外币</strong>支出按<strong>记账时保存的汇率</strong>折算为 <strong>MYR</strong>，统计每位成员的实际垫付金额与应承担份额，并给出<strong>最少笔数</strong>的转账方案。成员可在「设置与备份」里添加或改名。下方 CNY 约合金额使用当前默认汇率（<span id="settleRateDisplay">0.6200</span>）。
       </p>
 
       <div class="grid-2" id="personStats"></div>
@@ -804,8 +805,13 @@
           <input type="number" id="setTotalDays" class="form-control" min="1" max="60" />
         </div>
         <div class="form-group">
-          <label class="form-label" for="setExchangeRate">默认汇率 (1 CNY = ? MYR，仅影响之后新记的账)</label>
-          <input type="number" id="setExchangeRate" class="form-control" step="0.0001" min="0.0001" />
+          <span class="form-label">外汇兑换（主货币 MYR，勾选后自动获取汇率）</span>
+          <div id="fxList" style="max-height:260px; overflow-y:auto;"></div>
+          <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:8px; font-size:.78rem;">
+            <button type="button" class="btn btn-outline btn-sm" onclick="fetchRates(true)">更新汇率</button>
+            <span id="fxStatus" role="status"></span>
+            <a href="https://www.exchangerate-api.com" target="_blank" rel="noopener">Rates By Exchange Rate API</a>
+          </div>
         </div>
       </div>
       <button class="btn btn-primary" onclick="saveTripSettings()">保存基础设置</button>
@@ -959,6 +965,7 @@
           <select id="expMethod" class="form-control" required>
             <option value="现金 (MYR)">现金 (MYR)</option>
             <option value="现金 (CNY)">现金 (CNY)</option>
+              <option value="现金 (外币)">现金 (外币)</option>
             <option value="信用卡/Visa/Master">信用卡/Visa/Master</option>
             <option value="支付宝 / 微信支付">支付宝 / 微信支付</option>
             <option value="Touch 'n Go / 电子钱包">Touch 'n Go / 电子钱包</option>
@@ -971,8 +978,7 @@
           <label class="form-label" for="expCurrency">支付币种</label>
           <select id="expCurrency" class="form-control" onchange="onExpenseCurrencyChange()">
             <option value="MYR">MYR (马来西亚林吉特 - 主币种)</option>
-            <option value="CNY">CNY (人民币 - 副币种)</option>
-          </select>
+                      </select>
         </div>
         <div class="form-group">
           <label class="form-label" for="expAmount">消费金额</label>
@@ -981,8 +987,8 @@
       </div>
 
       <div class="form-group" id="expRateWrap" style="display:none;">
-        <label class="form-label" for="expRate">本笔汇率 (1 CNY = ? MYR，默认当前汇率，可按实际扣款修改)</label>
-        <input type="number" id="expRate" class="form-control" step="0.0001" min="0.0001" oninput="updateConvertedPreview()" />
+        <label class="form-label" for="expRate" id="expRateLabel">本笔汇率 (1 CNY = ? MYR，默认当前汇率，可按实际扣款修改)</label>
+        <input type="number" id="expRate" class="form-control" step="any" min="0" oninput="updateConvertedPreview()" />
       </div>
       <div id="convertedPreview" style="font-size:0.78rem; color:var(--primary); margin:-4px 0 10px; font-weight:600;"></div>
 
@@ -1034,7 +1040,9 @@
     ['#ede9fe', '#5b21b6'], ['#cffafe', '#155e75'], ['#fee2e2', '#991b1b'], ['#e0e7ff', '#3730a3'],
     ['#fae8ff', '#86198f'], ['#ecfccb', '#3f6212'], ['#ffedd5', '#9a3412'], ['#e2e8f0', '#334155']
   ];
-  const CURRENCIES = ['MYR', 'CNY'];
+  // 外币清单；汇率一律表示「1 单位外币 = ? MYR」
+  const FX = { CNY: '人民币', SGD: '新加坡元', THB: '泰铢', IDR: '印尼盾', VND: '越南盾', JPY: '日元', KRW: '韩元', TWD: '新台币', HKD: '港币', USD: '美元', EUR: '欧元', GBP: '英镑', AUD: '澳元' };
+  const CURRENCIES = ['MYR', ...Object.keys(FX)];
   const FALLBACK_RATE = 0.62;
 
   const DEFAULT_DATA = {
@@ -1143,6 +1151,9 @@
       startDate: isValidDate(rs.startDate) ? rs.startDate : D.settings.startDate,
       totalDays: days >= 1 && days <= 60 ? days : D.settings.totalDays,
       cnyToMyr: toPosNum(rs.cnyToMyr, D.settings.cnyToMyr),
+      currencies: Array.isArray(rs.currencies) ? Object.keys(FX).filter(c => rs.currencies.includes(c)) : ['CNY'],
+      rates: Object.fromEntries(Object.keys(FX).map(c => [c, toPosNum(rs.rates?.[c], 0)]).filter(([, v]) => v > 0)),
+      ratesDate: toStr(rs.ratesDate, 20),
       travelers: normalizeTravelers(rs.travelers)
     };
 
@@ -1207,7 +1218,7 @@
         };
         if (e.scheduleId) item.scheduleId = toStr(e.scheduleId, 80);
         // CNY 账单必须有固定汇率：缺失时用导入/当前设置里的汇率"冻结"
-        if (currency === 'CNY') item.rate = toPosNum(e.rate, settings.cnyToMyr);
+        if (currency !== 'MYR') item.rate = toPosNum(e.rate, currency === 'CNY' ? settings.cnyToMyr : settings.rates[currency] || 1);
         return item;
       });
 
@@ -1293,8 +1304,73 @@
     };
   }
 
-  function currentRate() {
-    return toPosNum(appData.settings.cnyToMyr, FALLBACK_RATE);
+  // 汇率小于 1 显示 6 位小数
+  function fmtRate(v) { return Number(v) < 1 ? Number(v).toFixed(6) : String(Number(Number(v).toFixed(6))); }
+
+  function subCur() { return appData.settings.currencies?.[0] || 'CNY'; }
+
+  function currentRate(code = subCur()) {
+    if (code === 'CNY') return toPosNum(appData.settings.cnyToMyr, FALLBACK_RATE);
+    return toPosNum(appData.settings.rates?.[code], 0) || 1;
+  }
+
+  function setRate(code, val) {
+    appData.settings.rates = { ...appData.settings.rates, [code]: val };
+    if (code === 'CNY') appData.settings.cnyToMyr = val;
+  }
+
+  // 联网获取最新汇率（每日更新）。force=false 时 12 小时内不重复请求
+  let ratesAt = 0;
+  async function fetchRates(force) {
+    const codes = appData.settings.currencies || ['CNY'];
+    if (!codes.length || (!force && Date.now() - ratesAt < 12 * 3600e3)) return;
+    const note = document.getElementById('fxStatus');
+    note.textContent = '正在获取汇率…';
+    try {
+      const data = await (await fetch('https://open.er-api.com/v6/latest/MYR')).json();
+      if (data.result !== 'success') throw new Error('bad response');
+      let changed = false;
+      (appData.settings.currencies || ['CNY']).forEach(c => {
+        const v = Number((1 / data.rates[c]).toFixed(6));
+        if (v > 0 && Number.isFinite(v) && v !== appData.settings.rates?.[c]) { setRate(c, v); changed = true; }
+      });
+      ratesAt = Date.now();
+      if (changed) {
+        appData.settings.ratesDate = new Date(data.time_last_update_unix * 1000).toISOString().slice(0, 10);
+        persistData();
+        renderAll();
+      } else renderFx();
+    } catch (e) {
+      note.textContent = '无法获取汇率，继续使用已保存的汇率（可手动修改）';
+    }
+  }
+
+  function renderFx() {
+    const on = appData.settings.currencies || ['CNY'];
+    document.getElementById('fxList').innerHTML = Object.entries(FX).map(([c, name]) => `
+      <div style="display:flex; align-items:center; gap:8px; min-height:38px;">
+        <label style="flex:1; min-width:0; display:flex; gap:8px; align-items:center; font-size:.9rem;">
+          <input type="checkbox" ${on.includes(c) ? 'checked' : ''} onchange="toggleCurrency('${c}', this.checked)"> ${c} ${name}
+        </label>
+        ${on.includes(c) ? `<input type="number" class="form-control" style="width:120px;" step="any" min="0" aria-label="1 ${c} 等于多少 MYR"
+          value="${c === 'CNY' || appData.settings.rates?.[c] ? fmtRate(currentRate(c)) : ''}" placeholder="汇率" onchange="editRate('${c}', this.value)"><span style="font-size:.78rem;">MYR</span>` : ''}
+      </div>`).join('');
+    document.getElementById('fxStatus').textContent = appData.settings.ratesDate ? `汇率日期：${appData.settings.ratesDate}` : '';
+  }
+
+  function toggleCurrency(code, checked) {
+    const on = new Set(appData.settings.currencies || ['CNY']);
+    checked ? on.add(code) : on.delete(code);
+    appData.settings.currencies = Object.keys(FX).filter(c => on.has(c));
+    persistData();
+    renderAll();
+    if (checked) fetchRates(true);
+  }
+
+  function editRate(code, value) {
+    const v = parseFloat(value);
+    if (v > 0) { setRate(code, v); persistData(); }
+    renderAll();
   }
 
   // 每笔 CNY 账单使用自己保存的汇率；没有则回退到当前默认汇率
@@ -1350,11 +1426,11 @@
   quickRateInput.addEventListener('change', () => {
     const val = parseFloat(quickRateInput.value);
     if (val > 0) {
-      appData.settings.cnyToMyr = val;
+      setRate(subCur(), val);
       persistData();
       renderAll();
     } else {
-      quickRateInput.value = appData.settings.cnyToMyr;
+      quickRateInput.value = fmtRate(currentRate());
     }
   });
 
@@ -1363,7 +1439,9 @@
     const d1 = getDayInfo(1).dateStr.split(' ')[0];
     const dEnd = getDayInfo(appData.settings.totalDays).dateStr.split(' ')[0];
     document.getElementById('headerTripDates').textContent = `${d1} 至 ${dEnd} · 共 ${appData.settings.totalDays} 天`;
-    quickRateInput.value = appData.settings.cnyToMyr;
+    quickRateInput.value = fmtRate(currentRate());
+    document.getElementById('quickRateLabel').textContent = `💱 1 ${subCur()} =`;
+    renderFx();
   }
 
   function daySpend(day) {
@@ -1607,10 +1685,10 @@
     const remainingMYR = totalBudgetMYR - totalSpentMYR;
 
     document.getElementById('kpiTotalBudget').textContent = fmt(totalBudgetMYR);
-    document.getElementById('kpiTotalBudgetCny').textContent = `≈ CNY ${fmt(totalBudgetMYR / rate)}`;
+    document.getElementById('kpiTotalBudgetCny').textContent = `≈ ${subCur()} ${fmt(totalBudgetMYR / rate)}`;
 
     document.getElementById('kpiTotalSpent').textContent = fmt(totalSpentMYR);
-    document.getElementById('kpiTotalSpentCny').textContent = `≈ CNY ${fmt(totalSpentMYR / rate)}`;
+    document.getElementById('kpiTotalSpentCny').textContent = `≈ ${subCur()} ${fmt(totalSpentMYR / rate)}`;
 
     const remEl = document.getElementById('kpiRemaining');
     const remStatus = document.getElementById('kpiRemainingStatus');
@@ -1621,7 +1699,7 @@
       remStatus.style.color = 'var(--danger)';
     } else {
       remEl.style.color = 'var(--success)';
-      remStatus.textContent = `≈ CNY ${fmt(remainingMYR / rate)} 可用`;
+      remStatus.textContent = `≈ ${subCur()} ${fmt(remainingMYR / rate)} 可用`;
       remStatus.style.color = 'var(--text-muted)';
     }
 
@@ -1697,8 +1775,8 @@
       const splitText = shareIds.length === total ? `全员平摊（${total}人）`
         : shareIds.length === 1 ? `仅${personName(shareIds[0])}个人`
         : `${shareIds.length}人分摊：${shareIds.map(personName).join('、')}`;
-      const origLine = e.currency === 'CNY'
-        ? `原币 CNY ${fmt(e.amount)} @ ${toPosNum(e.rate, currentRate()).toFixed(4)}`
+      const origLine = e.currency !== 'MYR'
+        ? `原币 ${e.currency} ${fmt(e.amount)} @ ${fmtRate(toPosNum(e.rate, currentRate(e.currency)))}`
         : '主币种直付';
 
       return `
@@ -1762,9 +1840,9 @@
       document.getElementById('expTime').value = item.time;
       document.getElementById('expCategory').value = item.category;
       document.getElementById('expMethod').value = item.method;
-      document.getElementById('expCurrency').value = item.currency;
+      fillCurrencies(item.currency);
       document.getElementById('expAmount').value = item.amount;
-      document.getElementById('expRate').value = item.currency === 'CNY' ? toPosNum(item.rate, currentRate()) : '';
+      document.getElementById('expRate').value = item.currency !== 'MYR' ? fmtRate(toPosNum(item.rate, currentRate(item.currency))) : '';
       fillExpensePeople(item.payer, item.shareWith);
       document.getElementById('expTitle').value = item.title;
       fillExpenseSchedules(item.scheduleId);
@@ -1778,7 +1856,7 @@
       document.getElementById('expTime').value = `${hh}:${mm}`;
       document.getElementById('expCategory').value = '餐饮';
       document.getElementById('expMethod').value = '现金 (MYR)';
-      document.getElementById('expCurrency').value = 'MYR';
+      fillCurrencies('MYR');
       document.getElementById('expAmount').value = '';
       document.getElementById('expRate').value = '';
       fillExpensePeople(getTravelers()[0].id, getTravelers().map(t => t.id));
@@ -1796,35 +1874,34 @@
     document.getElementById('expenseModal').classList.add('open');
   }
 
+  function fillCurrencies(selected) {
+    const list = [...new Set(['MYR', ...(appData.settings.currencies || ['CNY']), selected])];
+    document.getElementById('expCurrency').innerHTML = list
+      .map(c => `<option value="${c}">${c} (${c === 'MYR' ? '林吉特 - 主币种' : FX[c]})</option>`).join('');
+    document.getElementById('expCurrency').value = selected;
+  }
+
   // 仅在切换币种时自动带出默认汇率；输入过程中不再回填，方便清空重输
   function onExpenseCurrencyChange() {
-    const rateInput = document.getElementById('expRate');
-    if (document.getElementById('expCurrency').value === 'CNY') {
-      if (!rateInput.value) rateInput.value = currentRate();
-    } else {
-      rateInput.value = '';
-    }
+    const cur = document.getElementById('expCurrency').value;
+    document.getElementById('expRate').value = cur === 'MYR' ? '' : fmtRate(currentRate(cur));
     updateConvertedPreview();
   }
 
   function updateConvertedPreview() {
     const cur = document.getElementById('expCurrency').value;
     const amt = parseFloat(document.getElementById('expAmount').value) || 0;
-    const rateWrap = document.getElementById('expRateWrap');
-    const rateInput = document.getElementById('expRate');
     const preview = document.getElementById('convertedPreview');
-
-    rateWrap.style.display = cur === 'CNY' ? 'block' : 'none';
+    document.getElementById('expRateWrap').style.display = cur === 'MYR' ? 'none' : 'block';
+    document.getElementById('expRateLabel').textContent = `本笔汇率 (1 ${cur} = ? MYR，默认当前汇率，可按实际扣款修改)`;
 
     if (amt <= 0) {
       preview.textContent = '';
-      return;
-    }
-    if (cur === 'CNY') {
-      const r = toPosNum(rateInput.value, currentRate());
-      preview.textContent = `按本笔汇率 (1 CNY = ${r} MYR) 折合：MYR ${fmt(amt * r)}`;
+    } else if (cur !== 'MYR') {
+      const r = toPosNum(document.getElementById('expRate').value, currentRate(cur));
+      preview.textContent = `按本笔汇率 (1 ${cur} = ${fmtRate(r)} MYR) 折合：MYR ${fmt(amt * r)}`;
     } else {
-      preview.textContent = `约合人民币：CNY ${fmt(amt / currentRate())}`;
+      preview.textContent = `约合 ${subCur()} ${fmt(amt / currentRate())}`;
     }
   }
 
@@ -1857,8 +1934,8 @@
     };
     const link = document.getElementById('expSchedule').value;
     if (link) payload.scheduleId = link;
-    if (currency === 'CNY') {
-      payload.rate = toPosNum(document.getElementById('expRate').value, currentRate());
+    if (currency !== 'MYR') {
+      payload.rate = toPosNum(document.getElementById('expRate').value, currentRate(currency));
     }
 
     if (id) {
@@ -1927,8 +2004,8 @@
 
       if (!methodMap[e.method]) methodMap[e.method] = { myrTotal: 0, origCny: 0, origMyr: 0 };
       methodMap[e.method].myrTotal += myr;
-      if (e.currency === 'CNY') methodMap[e.method].origCny += parseFloat(e.amount);
-      else methodMap[e.method].origMyr += parseFloat(e.amount);
+      const orig = methodMap[e.method].orig ||= {};
+      orig[e.currency] = (orig[e.currency] || 0) + parseFloat(e.amount);
     });
 
     // 每位成员的卡片
@@ -1943,7 +2020,7 @@
         <div class="stat-box">
           <div class="stat-label"><span style="color:${c[1]};">●</span> ${escapeHTML(t.name)} 实际付款总额</div>
           <div class="stat-value">MYR ${fmt(paid[t.id])}</div>
-          <div class="stat-sub">应承担消费：MYR ${fmt(share[t.id])} (≈ CNY ${fmt(share[t.id] / rate)})</div>
+          <div class="stat-sub">应承担消费：MYR ${fmt(share[t.id])} (≈ ${subCur()} ${fmt(share[t.id] / rate)})</div>
           <div class="stat-sub" style="font-weight:700; color:${balColor};">${balText}</div>
         </div>`;
     }).join('');
@@ -1985,9 +2062,7 @@
     } else {
       breakdownEl.innerHTML = methods.map(m => {
         const d = methodMap[m];
-        const origNotes = [];
-        if (d.origMyr > 0) origNotes.push(`MYR ${fmt(d.origMyr)}`);
-        if (d.origCny > 0) origNotes.push(`CNY ${fmt(d.origCny)}`);
+        const origNotes = Object.entries(d.orig || {}).map(([c, v]) => `${c} ${fmt(v)}`);
         return `
           <div class="expense-item">
             <div>
@@ -2076,7 +2151,6 @@
     document.getElementById('setTripName').value = appData.settings.tripName;
     document.getElementById('setStartDate').value = appData.settings.startDate;
     document.getElementById('setTotalDays').value = appData.settings.totalDays;
-    document.getElementById('setExchangeRate').value = appData.settings.cnyToMyr;
     renderTravelers();
     let hasCorrupt = false;
     try { hasCorrupt = !!localStorage.getItem(CORRUPT_KEY); } catch (e) {}
@@ -2181,10 +2255,9 @@
     const name = document.getElementById('setTripName').value.trim();
     const start = document.getElementById('setStartDate').value;
     const days = parseInt(document.getElementById('setTotalDays').value, 10);
-    const rate = parseFloat(document.getElementById('setExchangeRate').value);
 
-    if (!name || !start || !(days >= 1 && days <= 60) || !(rate > 0)) {
-      alert('请填写有效的旅行名称、日期、天数（1-60）及汇率！');
+    if (!name || !start || !(days >= 1 && days <= 60)) {
+      alert('请填写有效的旅行名称、日期、天数（1-60）！');
       return;
     }
 
@@ -2200,7 +2273,10 @@
       tripName: name,
       startDate: start,
       totalDays: days,
-      cnyToMyr: rate,
+      ...appData.settings,
+      tripName: name,
+      startDate: start,
+      totalDays: days,
       travelers: appData.settings.travelers
     };
     persistData();
@@ -2397,6 +2473,8 @@
 
   // Initial Render
   renderAll();
+  fetchRates(false);
+  addEventListener('online', () => fetchRates(false));
   // 首次加载后把校验补全后的数据写回，让旧数据（如缺失的汇率字段）立即固定下来
   persistData();
   if (loadNotice) setTimeout(() => alert(loadNotice), 300);
@@ -2665,7 +2743,8 @@ const SUPABASE_KEY = '';   // publishable 或 anon key
   const BASE2 = 'tripledger_sync_base2:' + url;          // 每个旅行上次同步的内容
   const OWNER_KEY = 'tripledger_local_owner:' + url;     // 本机旅行列表属于哪个账号
   const PRISTINE = canon(normalizeData(clone(DEFAULT_DATA)));
-  const isPristine = t => canon(t) === PRISTINE;         // 没改过的示例旅行不上传
+  const noRates = v => { const o = JSON.parse(v); delete o.settings.rates; delete o.settings.ratesDate; delete o.settings.cnyToMyr; return canon(o); };
+  const isPristine = t => noRates(canon(t)) === noRates(PRISTINE);   // 没改过的示例旅行不上传（忽略自动汇率）
   const nameOf = flat => ((flat['settings/main'] || {}).tripName || '未命名旅行').slice(0, 60);
 
   let me = null;
